@@ -64,6 +64,8 @@ const notify = {
 // ---------- Brokers
 const DAY = 86_400_000;
 const keys = new PhoneKeys();
+/** The Android app opens the keys by itself. Nothing is answered before that, or the screens would show them as locked. */
+const ready = keys.resume();
 const hub = new CtraderHub(
   { app: () => { const a = keys.app(); if (!a) throw new HttpError("Enter your cTrader application's client ID and secret first"); return a; }, grant: (id) => keys.grant(id), saveGrant: (id, g) => keys.saveGrant(id, g) },
   { demo: "wss://demo.ctraderapi.com:5036", live: "wss://live.ctraderapi.com:5036", token: "https://openapi.ctrader.com/apps/token" }, brokerFetch);
@@ -230,7 +232,7 @@ function guarded(): Guards {
 function lead(): void {
   if (asked) return;
   asked = true;
-  const start = async () => { await keys.resume(); leader = true; guards = new Guards(db, (kind, title, body) => void notify.emit({ kind, title, body, deploymentId: null, r: null }), async (id) => makeBroker(keys.get(id)).account(), (id) => runners.get(id)?.exposure() ?? null); for (const d of db.deployments()) if (d.status !== "stopped") launch(d);
+  const start = async () => { await ready; leader = true; guards = new Guards(db, (kind, title, body) => void notify.emit({ kind, title, body, deploymentId: null, r: null }), async (id) => makeBroker(keys.get(id)).account(), (id) => runners.get(id)?.exposure() ?? null); for (const d of db.deployments()) if (d.status !== "stopped") launch(d);
     tellPhone();
     if (native && db.deployments().some((d) => d.connectionId && d.status !== "stopped" && !runners.has(d.id))) native.alert("Enter your PIN", "Your broker strategies are waiting for it in Trading Pro. Stops at your broker stay in place.", true);
   };
@@ -279,6 +281,7 @@ const list = () => db.deployments().map((d) => ({ deployment: d, live: runners.g
 
 // ---------- The same requests the server answers
 export async function handle(method: string, url: string, body?: unknown): Promise<Response> {
+  await ready;
   try { const x = await route(method, url, body); return x instanceof Float64Array ? new Response(x as Float64Array<ArrayBuffer>) : Response.json(x); }
   catch (e) { return Response.json({ error: (e as Error).message }, { status: e instanceof HttpError || e instanceof AppError ? e.status : 400 }); }
 }

@@ -103,7 +103,7 @@ async function main() {
   await wait(420_000); { const s = await state(), g = gaps(s.polls, booted + 60_000 > s.polls.find((v) => v > booted)! ? booted + 60_000 : s.polls.find((v) => v > booted)!, Date.now()); check(s.orders.length === 1, "still the same single trade"); check(g < 15, `and kept checking for seven minutes, longest gap ${g.toFixed(1)} s`); }
 
   log("Opening the app and stopping"); sh("input keyevent KEYCODE_WAKEUP"); sh("wm dismiss-keyguard"); await wait(1500); sh(`am start -W -n ${APP}/.MainActivity`); p = await page();
-  await p.run("location.href = '/trading-pro-v2/live/'"); await wait(3000); p.close(); p = await page(); await p.sees("Lock test"); await p.sees("Open at your broker"); shot("5-live");
+  await p.run("location.href = '/trading-pro-v2/live/'"); await wait(3000); p.close(); p = await page(); await p.sees("Lock test"); check(!(await p.run<string>("document.body.innerText")).includes("Enter PIN"), "no PIN asked on the way in"); await p.sees("Open at your broker"); shot("5-live");
   await p.press("Close and stop everything"); await wait(1000); await p.press("Close and stop everything"); await until("the trade to close", async () => (await state()).size === 0);
   await until("the service to end", () => !sh("dumpsys notification --noredact").includes("strategy running")); check(!sh(`dumpsys activity services ${APP}`).includes("isForeground=true"), "nothing keeps the phone awake once strategies stop"); p.close();
   log("Everything passed");
