@@ -1,11 +1,13 @@
 export * from "./types";
 export * from "./time";
 export * from "./news";
+export * from "./headlines";
 export * from "./lang/ast";
 export { FUNCTIONS, SOURCES, type FnDef, type Scale } from "./lang/functions";
 export { parse } from "./lang/parser";
 export * from "./lang/compile";
 export { toPine } from "./lang/pine";
+export { toMql5 } from "./lang/mql5";
 export * from "./engine/position";
 export * from "./engine/backtest";
 export * from "./analytics";

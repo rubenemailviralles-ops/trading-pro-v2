@@ -12,6 +12,7 @@ const last = () => { const n = Date.now(); return market.bars("1m", n - 180_000,
 createServer((req, res) => {
   const url = new URL(req.url!, "http://x"), q = Object.fromEntries(url.searchParams), p = url.pathname, send = (b: unknown, status = 200) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(b)); };
   if (p === "/health") return send({});
+  if (p === "/rss") { res.writeHead(200, { "content-type": "application/rss+xml" }); return void res.end(`<rss><channel>${["Bitcoin holds steady", "Ethereum upgrade goes live"].map((t, i) => `<item><title><![CDATA[${t}]]></title><link>https://news.example/${i}</link><pubDate>${new Date(Date.now() - (i + 1) * 600_000).toUTCString()}</pubDate></item>`).join("")}<item><title>Bad link</title><link>javascript:alert(1)</link><pubDate>${new Date().toUTCString()}</pubDate></item></channel></rss>`); }
   if (p === "/state") return send({ position, algos: [...algos.values()], orders });
   // Bitstamp's candle format, including the zero-volume repeats it sends when nobody traded. Test data only.
   if (p.startsWith("/api/v2/ohlc/")) {

@@ -11,7 +11,7 @@ import { useStandalone } from "@/lib/link";
 import { START_EQUITY, usePrefs, useWorkspace } from "@/lib/store";
 import { EquityChart } from "./analytics/equity";
 import { Photos, usePhotos } from "./photos";
-import { PineButton } from "./pine";
+import { ExportButton } from "./pine";
 import { Versions } from "./versions";
 import { RRuler } from "./r-ruler";
 import { Button, Input, Loading, Notice, SimulatedNote } from "./ui";
@@ -60,7 +60,7 @@ export function Build({ onOpenTrade, onDraw, onFind }: { onOpenTrade: (id: numbe
             </Notice>
           )}
         </div>
-        <div className="flex h-10 shrink-0 items-center justify-between border-b px-4 pointer-coarse:h-12"><h2 className="text-sm">Rules</h2><span className="-mr-2 flex"><Versions /><PineButton script={w.script} disabled={w.errors.length > 0} /></span></div>
+        <div className="flex h-10 shrink-0 items-center justify-between border-b px-4 pointer-coarse:h-12"><h2 className="text-sm">Rules</h2><span className="-mr-2 flex"><Versions /><ExportButton script={w.script} disabled={w.errors.length > 0} /></span></div>
         <div className="min-h-72 flex-1 overflow-hidden px-1"><ScriptEditor value={w.script} onChange={(script) => w.edit({ script })} /></div>
         <div className={cn("shrink-0 border-t px-4 py-2 text-sm", w.errors.length ? "text-down" : "text-ink3")} role="status">
           {w.errors.length ? <ul>{w.errors.slice(0, 3).map((e, i) => <li key={i}><span className="num mr-2">Line {e.line}</span><span className="text-ink">{e.message}</span></li>)}</ul> : "Rules are valid. Results update as you type."}
@@ -110,7 +110,7 @@ function Preview({ onOpenTrade }: { onOpenTrade: (id: number) => void }) {
 const SYNTAX: [string, string][] = [
   ["fast = ema(close, 20)", "Name a value once, use it anywhere below"], ["ema(close, 50) on 4h", "Read it from a higher timeframe, closed bars only"], ["high[1]", "The previous bar's value"],
   ["long when a crosses above b", "Entry. Fills at the next bar's open"], ["exit long when close < fast", "Close on a condition"],
-  ["stop 2 * atr(14)", "Also: stop 1.5%, or stop at lowest(low, 10)"], ["target 3R", "Also: target 2%, or a price. Leave out to let trades run"], ["trail 2 * atr(14) after 1R", "Stop follows the best price"], ["breakeven at 1R", "Move the stop to entry"], ["take 50% at 1R", "Bank part of the trade there. Up to four lines"], ["add 50% at 1R", "Add to the trade there. The first entry shrinks, so all of it together still risks 1R. Use -0.5R to add on a dip"], ["avoid news 30 minutes", "No entries near Fed decisions, US jobs or US inflation"], ["close before news", "Also be out before them"],
+  ["stop 2 * atr(14)", "Also: stop 1.5%, or stop at lowest(low, 10)"], ["target 3R", "Also: target 2%, or a price. Leave out to let trades run"], ["trail 2 * atr(14) after 1R", "Stop follows the best price"], ["breakeven at 1R", "Move the stop to entry"], ["take 50% at 1R", "Bank part of the trade there. Up to four lines"], ["add 50% at 1R", "Add to the trade there. The first entry shrinks, so all of it together still risks 1R. Use -0.5R to add on a dip"], ["avoid news 30 minutes", "No entries near Fed decisions, US jobs or inflation, and ECB, Bank of England or Bank of Japan decisions on euro, pound and yen markets"], ["close before news", "Also be out before them"],
   ["session london, newyork", "Only enter in these sessions"], ["between 09:30 and 16:00 newyork", "Or set a clock window"], ["close at session end", "Never hold past it"], ["exit after 20 bars", "Time stop"], ["max 3 trades per day", "Counted from 00:00 UTC"], ["risk 1%", "Share of the account lost at the stop"],
 ];
 function Reference() {

@@ -1,4 +1,4 @@
-import type { Bar, BarSeries, Costs, DrawnTrade, ExitReason, Side, Timeframe, Trade, Translation } from "@tp/core";
+import type { Bar, BarSeries, HeadlineList, Costs, DrawnTrade, ExitReason, Side, Timeframe, Trade, Translation } from "@tp/core";
 import { saveLink, serverLink } from "./link";
 import { STATIC } from "./links";
 
@@ -33,8 +33,10 @@ export interface Strategy {
 }
 export interface Version { id: number; at: number; note: string; script: string; symbol: string; tf: string; summary: Strategy["summary"] }
 export interface Expected { trades: number; avgR: number; stdR: number; winRate: number; tradesPerWeek: number }
-export interface Source { id: string; label: string; needsKey: boolean; note: string; connected: boolean; symbols: { id: string; label: string }[] }
-export interface Connection { id: string; provider: "oanda" | "alpaca" | "binance"; env: "practice" | "live"; label: string; hint: string }
+export interface Source { id: string; label: string; needsKey: boolean; note: string; connected: boolean; symbols: { id: string; label: string }[]; /** Further markets, found by typing. */ more?: { id: string; label: string }[] }
+export const PROVIDER = { oanda: "OANDA", alpaca: "Alpaca", binance: "Binance futures", ctrader: "cTrader" } as const;
+export interface CtraderAccount { accountId: number; env: "practice" | "live"; login: string; broker: string; connected: boolean }
+export interface Connection { id: string; provider: "oanda" | "alpaca" | "binance" | "ctrader"; env: "practice" | "live"; label: string; hint: string }
 export interface Channel { id: string; type: "webhook" | "telegram" | "email"; label: string; kinds: string[] }
 export interface LivePosition { side: Side; entry: number; entryTime: number; stop: number; stopKind: string; initialStop: number; target: number | null; qty: number; risk: number; r: number; mfeR: number; maeR: number; pnl: number; legs?: { kind: "take" | "add"; part: number; price: number; done: boolean }[] }
 export interface Snapshot { id: string; price: number | null; priceAt: number; position: LivePosition | null; todayR: number; tradesToday: number; equity: number; health: "ok" | "waiting" | "retrying"; message: string; nextBarAt: number }
@@ -43,6 +45,9 @@ export interface Deployment {
   connectionId: string | null; env: "paper" | "practice" | "live"; riskPct: number; maxDailyLossR: number; status: "running" | "paused" | "stopped"; startedAt: number; startEquity: number;
   expected: Expected | null; group?: { id: string; maxOpen: number } | null; state: { equity: number };
 }
+export interface GuardConfig { size: number; dailyPct: number; maxPct: number; drawdown: "static" | "trailing"; tz: string; stopAt: number }
+export interface GuardInput { label: string; config: GuardConfig; dayStart?: number }
+export interface GuardView { key: string; label: string; config: GuardConfig; state: { day: string; dayStart: number; high: number; equity: number; at: number; locked: "day" | "total" | null } | null; dayStop: number; dayLimit: number; totalStop: number; totalLimit: number }
 export interface LiveTrade extends Trade { deploymentId: string; qty: number; pnl: number; reason: ExitReason; note?: string; tags?: string[] }
 export interface AppEvent { id: number; at: number; kind: "opened" | "closed" | "stop" | "warning" | "error" | "info"; title: string; body: string; deploymentId: string | null; r: number | null; read: boolean }
 export interface LiveItem { deployment: Deployment; live: Snapshot | null }
@@ -67,8 +72,16 @@ export const api = {
   },
   connections: () => json<Connection[]>("GET", "/connections"),
   addConnection: (x: Record<string, string>) => json<{ connection: Connection; account: { equity: number; currency: string } }>("POST", "/connections", x),
+  ctrader: () => json<{ app: { clientId: string } | null; signIn: string }>("GET", "/ctrader"),
+  saveCtraderApp: (clientId: string, clientSecret: string) => json("PUT", "/ctrader", { clientId, clientSecret }),
+  ctraderSignIn: (code: string, redirect: string) => json<{ grantId: string; accounts: CtraderAccount[] }>("POST", "/ctrader/sign-in", { code, redirect }),
   testConnection: (id: string) => json<{ equity: number; currency: string }>("POST", `/connections/${id}/test`),
   deleteConnection: (id: string) => json("DELETE", `/connections/${id}`),
+  headlines: () => json<HeadlineList>("GET", "/headlines"),
+  guards: () => json<GuardView[]>("GET", "/guards"),
+  setGuard: (key: string, x: GuardInput) => json("PUT", `/guards/${encodeURIComponent(key)}`, x),
+  resetGuard: (key: string) => json("POST", `/guards/${encodeURIComponent(key)}/reset`),
+  removeGuard: (key: string) => json("DELETE", `/guards/${encodeURIComponent(key)}`),
   channels: () => json<Channel[]>("GET", "/channels"),
   addChannel: (x: object) => json<Channel>("POST", "/channels", x),
   testChannel: (id: string) => json("POST", `/channels/${id}/test`),

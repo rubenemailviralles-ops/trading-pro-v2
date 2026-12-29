@@ -1,6 +1,6 @@
 {
   "name": "@tp/engine", "version": "2.0.0", "private": true, "type": "module",
-  "exports": { "./runner": "./src/live/runner.ts", "./types": "./src/db.ts", "./group": "./src/live/group.ts" },
+  "exports": { "./runner": "./src/live/runner.ts", "./types": "./src/db.ts", "./group": "./src/live/group.ts", "./guard": "./src/live/guard.ts" },
   "scripts": {
     "dev": "tsx watch --clear-screen=false --disable-warning=ExperimentalWarning src/main.ts",
     "start": "tsx --disable-warning=ExperimentalWarning src/main.ts",

@@ -29,6 +29,13 @@ export const config = {
   publicUrl: env.PUBLIC_WEBHOOK_URL?.replace(/\/$/, "") ?? "",
   anthropicKey: env.ANTHROPIC_API_KEY ?? "",
   aiModel: env.AI_MODEL ?? "claude-sonnet-5-6",
+  ctrader: {
+    demo: env.CTRADER_DEMO_URL ?? "wss://demo.ctraderapi.com:5036", live: env.CTRADER_LIVE_URL ?? "wss://live.ctraderapi.com:5036",
+    token: env.CTRADER_TOKEN_URL ?? "https://openapi.ctrader.com/apps/token",
+  },
+  ctraderSignIn: env.CTRADER_SIGNIN_URL ?? "https://id.ctrader.com/my/settings/openapi/grantingaccess/",
+  /** For tests only. The normal list is in @tp/core. */
+  headlineFeeds: env.HEADLINE_FEED ? [{ name: "Test feed", url: env.HEADLINE_FEED }] : undefined,
   urls: {
     binanceLive: env.BINANCE_LIVE_URL ?? "https://fapi.binance.com",
     bitstamp: env.BITSTAMP_URL ?? "https://www.bitstamp.net",

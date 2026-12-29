@@ -15,10 +15,10 @@ import type { DistRule, Evaluated } from "../lang/compile";
 import type { Val } from "../lang/functions";
 import type { Side } from "../types";
 
-export type ExitReason = "stop" | "trail" | "breakeven" | "target" | "signal" | "time" | "session" | "news" | "manual" | "broker" | "end";
+export type ExitReason = "stop" | "trail" | "breakeven" | "target" | "signal" | "time" | "session" | "news" | "guard" | "manual" | "broker" | "end";
 export const EXIT_LABEL: Record<ExitReason, string> = {
   stop: "Stop", trail: "Trailing stop", breakeven: "Break-even stop", target: "Target", signal: "Exit rule",
-  time: "Time exit", session: "Session end", news: "Closed before news", manual: "Closed by hand", broker: "Closed at broker", end: "End of data",
+  time: "Time exit", session: "Session end", news: "Closed before news", guard: "Prop firm guard", manual: "Closed by hand", broker: "Closed at broker", end: "End of data",
 };
 
 /** One partial profit or added entry that has filled. */

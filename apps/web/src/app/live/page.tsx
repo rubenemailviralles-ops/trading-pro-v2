@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
 import { EventList } from "@/components/shell";
+import { GuardList } from "@/components/guard";
 import { Button, Dialog, Empty, EnvBadge, Loading, Notice } from "@/components/ui";
 import { PositionStrip } from "@/components/position";
 import { api, type LiveItem } from "@/lib/api";
@@ -27,6 +28,7 @@ export default function Live() {
     <div className="grid min-h-full lg:grid-cols-[minmax(0,1fr)_340px]">
       <div className="min-w-0 p-4 sm:p-6">
         <div className="mb-4 flex items-center justify-between gap-3"><h1 className="text-xl">Running<span className="max-sm:hidden"> strategies</span></h1>{on.length > 0 && <Button variant="danger" onClick={() => setAsking(true)}>Close and stop everything</Button>}</div>
+        <GuardList />
         {on.length ? <div className="divide-y border-y">{arrange(on).map((g) => g.length > 1 ? <Group key={g[0].deployment.group!.id} xs={g} /> : <Row key={g[0].deployment.id} x={g[0]} />)}</div> : <p className="text-ink2">Nothing is running right now.</p>}
         {off.length > 0 && <><h2 className="mt-8 mb-2 text-base">Stopped</h2><ul className="divide-y border-y text-sm">{off.map(({ deployment: d }) => <li key={d.id} className="relative flex items-center gap-4 py-2 hover:bg-panel"><Link href={liveHref(d.id)} className="font-medium after:absolute after:inset-0">{d.name}</Link><span className="text-ink2">{d.symbol} {d.tf}</span><EnvBadge env={d.env} /><span className="ml-auto text-ink3">started {ago(d.startedAt)}</span></li>)}</ul></>}
       </div>

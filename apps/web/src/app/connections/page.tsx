@@ -2,13 +2,15 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { CtraderConnect } from "@/components/ctrader";
 import { Button, Dialog, EnvBadge, Field, Input, Loading, Notice, Segmented } from "@/components/ui";
-import { api, type Connection } from "@/lib/api";
+import { PROVIDER, api, type Connection } from "@/lib/api";
 import { cn, fmtMoney } from "@/lib/format";
 import { saveLink, serverLink, signIn, type ServerLink } from "@/lib/link";
 import { REPO, STATIC } from "@/lib/links";
 
-type Provider = Connection["provider"];
+/** cTrader signs in on its own site, so it has a form of its own. */
+type Provider = Exclude<Connection["provider"], "ctrader">;
 const BROKERS: Record<Provider, { name: string; what: string; practice: string; help: string; fields: [string, string, boolean][] }> = {
   oanda: { name: "OANDA", what: "Forex, gold, indices", practice: "Practice", help: "In OANDA's account hub, open Manage API Access and generate a token. The account ID looks like 101-004-1234567-001. Practice and live use different tokens.", fields: [["accountId", "Account ID", false], ["token", "API token", true]] },
   alpaca: { name: "Alpaca", what: "US stocks and ETFs", practice: "Paper", help: "On Alpaca's dashboard, switch to the paper or live account, then generate an API key. Each account has its own pair.", fields: [["keyId", "Key ID", false], ["secret", "Secret key", true]] },
@@ -59,7 +61,7 @@ function LinkServer({ known }: { known: string }) {
 
 function Connections() {
   const qc = useQueryClient(), conns = useQuery({ queryKey: ["connections"], queryFn: api.connections }), chans = useQuery({ queryKey: ["channels"], queryFn: api.channels }), { data: status } = useQuery({ queryKey: ["status"], queryFn: api.status });
-  const [adding, setAdding] = useState<Provider | null>(null), [channel, setChannel] = useState<keyof typeof CHANNELS | null>(null), [removing, setRemoving] = useState<{ kind: "connection" | "channel"; id: string; label: string } | null>(null), [testing, setTesting] = useState("");
+  const [adding, setAdding] = useState<Provider | null>(null), [ctrader, setCtrader] = useState(false), [channel, setChannel] = useState<keyof typeof CHANNELS | null>(null), [removing, setRemoving] = useState<{ kind: "connection" | "channel"; id: string; label: string } | null>(null), [testing, setTesting] = useState("");
   const refresh = () => Promise.all(["connections", "channels", "sources"].map((k) => qc.invalidateQueries({ queryKey: [k] })));
   const test = async (id: string, f: () => Promise<string>) => { setTesting(id); try { toast(await f()); } catch (e) { toast.error((e as Error).message); } setTesting(""); };
   if (conns.isPending || chans.isPending) return <Loading />;
@@ -69,8 +71,8 @@ function Connections() {
     <div className="mx-auto max-w-4xl space-y-10 px-4 py-6 sm:px-6">
       <section>
         <h1 className="text-xl">Brokers and market data</h1><p className="mt-1 mb-4 max-w-prose text-ink2">One connection covers both prices and orders. Keys are checked with the broker, encrypted, and stored on the machine running the engine. They are never shown again or sent to this browser.</p>
-        {conns.data!.length > 0 && <ul className="mb-4 divide-y border-y">{conns.data!.map((c) => <li key={c.id} className="flex flex-wrap items-center gap-3 py-2.5"><span className="font-medium">{c.label}</span><span className="text-sm text-ink2">{BROKERS[c.provider].name}, {c.hint}</span><EnvBadge env={c.env} /><span className="ml-auto flex gap-1"><Button size="sm" variant="ghost" busy={testing === c.id} onClick={() => void test(c.id, async () => { const a = await api.testConnection(c.id); return `Connected. Balance ${fmtMoney(a.equity)} ${a.currency}`; })}>Test</Button><Button size="sm" variant="ghost" onClick={() => setRemoving({ kind: "connection", id: c.id, label: c.label })}>Remove</Button></span></li>)}</ul>}
-        <div className="grid gap-px overflow-hidden rounded-md border bg-line sm:grid-cols-3">{(Object.keys(BROKERS) as Provider[]).map((p) => <button key={p} type="button" onClick={() => setAdding(p)} className="bg-panel p-4 text-left hover:bg-raised"><span className="font-medium">Connect {BROKERS[p].name}</span><span className="block text-sm text-ink2">{BROKERS[p].what}</span></button>)}</div>
+        {conns.data!.length > 0 && <ul className="mb-4 divide-y border-y">{conns.data!.map((c) => <li key={c.id} className="flex flex-wrap items-center gap-3 py-2.5"><span className="font-medium">{c.label}</span><span className="text-sm text-ink2">{PROVIDER[c.provider]}, {c.hint}</span><EnvBadge env={c.env} /><span className="ml-auto flex gap-1"><Button size="sm" variant="ghost" busy={testing === c.id} onClick={() => void test(c.id, async () => { const a = await api.testConnection(c.id); return `Connected. Balance ${fmtMoney(a.equity)} ${a.currency}`; })}>Test</Button><Button size="sm" variant="ghost" onClick={() => setRemoving({ kind: "connection", id: c.id, label: c.label })}>Remove</Button></span></li>)}</ul>}
+        <div className="grid gap-px overflow-hidden rounded-md border bg-line sm:grid-cols-2 lg:grid-cols-4"><button type="button" onClick={() => setCtrader(true)} className="bg-panel p-4 text-left hover:bg-raised"><span className="font-medium">Connect cTrader</span><span className="block text-sm text-ink2">Your broker or prop firm</span></button>{(Object.keys(BROKERS) as Provider[]).map((p) => <button key={p} type="button" onClick={() => setAdding(p)} className="bg-panel p-4 text-left hover:bg-raised"><span className="font-medium">Connect {BROKERS[p].name}</span><span className="block text-sm text-ink2">{BROKERS[p].what}</span></button>)}</div>
         <p className="mt-3 text-sm text-ink2">No account needed: simulated markets, Binance price history and CSV files exported from TradingView or MetaTrader. {status && !status.allowLive && "Real-money trading is off until you set ALLOW_LIVE_TRADING=true."}</p>
       </section>
       <section>
@@ -79,6 +81,7 @@ function Connections() {
         <div className="flex flex-wrap gap-2">{(Object.keys(CHANNELS) as (keyof typeof CHANNELS)[]).map((k) => <Button key={k} onClick={() => setChannel(k)}>Add {k === "webhook" ? CHANNELS[k].name.toLowerCase().replace("discord", "Discord").replace("slack", "Slack") : k === "email" ? "email" : CHANNELS[k].name}</Button>)}</div>
       </section>
       <section><h2 className="text-xl">Strategy writing</h2><p className="mt-1 max-w-prose text-ink2">{status?.ai ? "Claude reads your descriptions. Every script it writes is compiled and checked before you see it." : "Descriptions are read by a built-in phrase reader, which works offline and handles common setups. Set ANTHROPIC_API_KEY in .env and restart the engine to have Claude read free-form descriptions."}</p></section>
+      {ctrader && <CtraderConnect onClose={() => setCtrader(false)} />}
       {adding && <SecretForm key={adding} title={`Connect ${BROKERS[adding].name}`} help={BROKERS[adding].help} fields={BROKERS[adding].fields} env={BROKERS[adding].practice} label={BROKERS[adding].name} submit="Check and connect" onClose={() => setAdding(null)}
         onSubmit={async (v) => { const r = await api.addConnection({ provider: adding, ...v }); await refresh(); return `Connected. Balance ${fmtMoney(r.account.equity)} ${r.account.currency}`; }} />}
       {channel && <SecretForm key={channel} title={`Add ${CHANNELS[channel].name}`} help={CHANNELS[channel].help} fields={CHANNELS[channel].fields as unknown as [string, string, boolean][]} kinds label={CHANNELS[channel].name.split(",")[0]} submit="Add channel" onClose={() => setChannel(null)}

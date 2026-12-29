@@ -43,8 +43,10 @@ test("write: describe, see what was missed, undo, fix an error, version and rest
   await p.getByRole("button", { name: "Versions" }).click();
   await p.getByRole("button", { name: "Restore" }).click();
   await expect.poll(() => total(p)).toBe(before);
-  await p.getByRole("button", { name: "Export to TradingView" }).click();
+  await p.getByRole("button", { name: "Export", exact: true }).click();
   await expect(p.getByText("//@version=6")).toBeVisible();
+  await p.getByRole("button", { name: "MetaTrader 5" }).click(); await expect(p.getByText("#include <Trade/Trade.mqh>")).toBeVisible();
+  const file = p.waitForEvent("download"); await p.getByRole("button", { name: "Download .mq5" }).click(); expect(readFileSync(await (await file).path(), "utf8")).toMatch(/void OnTick\(\)/);
   await p.keyboard.press("Escape");
   await expect(p.getByText("Saved", { exact: true })).toBeVisible();
   await p.reload();
@@ -225,4 +227,47 @@ test("scanner: finds setups across markets and opens one as a strategy", async (
   await create(p, "Trend pullback"); await p.goto("/scan"); await expect(p.getByText(/of 20 markets|in 20 markets/)).toBeVisible({ timeout: 60_000 }); await expect(p.getByText(/^(Uptrend|Downtrend|No clear trend), RSI/).first()).toBeVisible(); await p.screenshot({ path: "/tmp/shots/scan.png" });
   await p.getByRole("combobox", { name: "Look for" }).click(); await p.getByRole("option", { name: "My strategy: Trend pullback" }).first().click(); await expect(p.getByText(/Updates by itself/)).toBeVisible();
   await p.getByRole("combobox", { name: "Look for" }).click(); await p.getByRole("option", { name: "Any common setup" }).click(); await p.getByRole("button", { name: /^Test .* on / }).first().click(); await p.waitForURL(/\/s\/?\?id=/); await expect(p.locator(".cm-content")).toContainText("stop 2 * atr14"); await total(p);
+});
+
+test("prop firm guard: set at deploy, seen on Live, edited, and it stops a trade", async ({ page: p, request }) => {
+  await create(p); await rules(p, HOLD()); await expect(p.getByText("Saved", { exact: true })).toBeVisible(); await stage(p, "Deploy");
+  await p.getByRole("switch", { name: "Prop firm guard" }).click();
+  await expect(p.getByText("Stops after losing 400")).toBeVisible(); await expect(p.getByText("Stops after losing 800")).toBeVisible();
+  await p.getByLabel("Daily loss limit, %").fill("0"); await expect(p.getByText("Fill in the guard's numbers")).toBeVisible(); await p.getByLabel("Daily loss limit, %").fill("5");
+  await p.getByRole("button", { name: "Start paper trading" }).click(); await p.waitForURL(/\/live\/view/);
+  await p.goto("/live"); const g = p.getByRole("region", { name: /Prop firm guard/ }).or(p.locator("section[aria-label^='Prop firm guard']")).first();
+  await expect(g.getByText("Watching")).toBeVisible({ timeout: 20_000 }); await expect(g.getByRole("meter", { name: "Today" })).toBeVisible(); await expect(g.getByText("Stops at 9,600")).toBeVisible();
+  // Losses from earlier today are counted once they are entered, and trading stops at once.
+  const [x] = (await (await request.get("/api/engine/guards")).json()) as { key: string; label: string; config: object }[];
+  await request.put(`/api/engine/guards/${encodeURIComponent(x.key)}`, { data: { label: x.label, config: x.config, dayStart: 10_450 }, headers: { origin: "http://localhost:3100" } });
+  await expect(g.getByText(/Stopped for today/)).toBeVisible({ timeout: 20_000 });
+  await g.getByRole("button", { name: "Reset" }).click(); await p.getByRole("button", { name: "Reset guard" }).click(); await expect(g.getByText("Watching")).toBeVisible({ timeout: 20_000 });
+  await p.getByRole("button", { name: "Close and stop everything" }).click(); await p.getByRole("dialog").getByRole("button", { name: "Close and stop everything" }).click(); await expect(p.getByText("Everything is closed and stopped")).toBeVisible();
+});
+
+test("cTrader: application keys, sign-in, pick an account, trade with the stop at the broker", async ({ page: p, request }) => {
+  await p.goto("/connections"); await p.getByRole("button", { name: /^Connect cTrader/ }).click();
+  await expect(p.getByText("http://localhost:3100/ctrader")).toBeVisible();
+  await p.getByLabel("Client ID").fill("fake-client-id"); await p.getByLabel("Client secret").fill("fake-client-secret"); await p.getByRole("button", { name: "Save and sign in" }).click();
+  await p.waitForURL(/\/ctrader$/); await expect(p.getByText("account 9001")).toBeVisible(); await expect(p.getByText("account 9002")).toBeVisible();
+  expect(p.url()).not.toContain("code");
+  await p.getByRole("listitem").filter({ hasText: "9001" }).getByRole("button", { name: "Connect" }).click(); await expect(p.getByText("Connected. Balance 50,000 USD")).toBeVisible();
+  // Somebody else's link must not connect their account.
+  await p.goto("/ctrader?code=stolen"); await expect(p.getByText("wasn't started from this browser tab")).toBeVisible();
+  expect(JSON.stringify(await (await request.get("/api/engine/connections")).json())).not.toMatch(/secret|access-|refresh-/);
+  await create(p); await rules(p, HOLD()); await expect(p.getByText("Saved", { exact: true })).toBeVisible();
+  await p.getByRole("button", { name: /SIM-/ }).first().click(); await p.getByRole("dialog").getByRole("button", { name: "cTrader" }).click(); await p.getByRole("dialog").getByRole("button", { name: /^BTCUSD/ }).click();
+  await p.getByRole("combobox", { name: "Timeframe" }).click(); await p.getByRole("option", { name: "1m", exact: true }).click(); await expect(p.getByText(/Rules are valid/)).toBeVisible();
+  await stage(p, "Deploy"); await p.getByRole("radio", { name: /FakeBroker 9001/ }).click(); await p.getByRole("button", { name: "Start on practice account" }).click(); await p.waitForURL(/\/live\/view/);
+  const broker = async () => (await (await request.get("http://127.0.0.1:4310/state")).json()) as { positions: { stopLoss?: number; price: number }[]; orders: { relativeStopLoss?: number }[] };
+  await expect(p.getByRole("button", { name: "Close trade" })).toBeVisible({ timeout: 100_000 });
+  const s = await broker(); expect(s.positions).toHaveLength(1); expect(s.positions[0].stopLoss! / s.positions[0].price).toBeCloseTo(0.95, 2); expect(s.orders[0].relativeStopLoss).toBeGreaterThan(0);
+  await p.getByRole("button", { name: "Pause new trades" }).click(); await p.getByRole("button", { name: "Close trade" }).click(); await p.getByRole("dialog").getByRole("button", { name: "Close trade" }).click(); await expect(p.getByText("No open trade")).toBeVisible();
+  expect((await broker()).positions).toHaveLength(0);
+});
+
+test("news: the calendar and crypto headlines, with safe links", async ({ page: p }) => {
+  await p.goto("/news"); await expect(p.getByRole("link", { name: /Bitcoin holds steady/ })).toHaveAttribute("rel", /noopener/); await expect(p.getByText("Bad link")).toHaveCount(0);
+  await p.getByRole("group", { name: "Coin" }).getByRole("button", { name: "ETH" }).click(); await expect(p.getByText("Bitcoin holds steady")).toHaveCount(0); await expect(p.getByText("Ethereum upgrade goes live")).toBeVisible();
+  await p.getByRole("button", { name: "Japan" }).click(); await expect(p.getByText("Bank of Japan rate decision").first()).toBeVisible(); await expect(p.getByText("Fed rate decision")).toHaveCount(0);
 });

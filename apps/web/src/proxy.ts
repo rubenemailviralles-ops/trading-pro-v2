@@ -21,7 +21,8 @@ export function proxy(req: NextRequest) {
     if (path === "/api/login" || validSession(req.headers.get("authorization")?.replace(/^Bearer /, ""), password)) return NextResponse.next({ headers });
     return NextResponse.json({ error: "Your session has ended. Sign in again" }, { status: 401, headers });
   }
-  if (path === "/login" || path === "/api/login" || validSession(req.cookies.get(SESSION_COOKIE)?.value, password)) return NextResponse.next();
+  // cTrader sends people back here from its own site, and a strict cookie does not travel with that. The page holds nothing; its requests are checked.
+  if (path === "/ctrader" || path === "/login" || path === "/api/login" || validSession(req.cookies.get(SESSION_COOKIE)?.value, password)) return NextResponse.next();
   if (path.startsWith("/api/")) return NextResponse.json({ error: "Your session has ended. Sign in again" }, { status: 401 });
   return NextResponse.redirect(new URL("/login", req.url));
 }

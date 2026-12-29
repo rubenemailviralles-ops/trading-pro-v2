@@ -25,8 +25,8 @@ export class OandaBroker implements Broker {
     return i;
   }
   async account() {
-    const { account } = await this.api<{ account: { NAV: string; currency: string } }>("GET", "/summary");
-    return { equity: Number(account.NAV), currency: account.currency };
+    const { account } = await this.api<{ account: { NAV: string; balance?: string; currency: string } }>("GET", "/summary");
+    return { equity: Number(account.NAV), currency: account.currency, ...(account.balance && { balance: Number(account.balance) }) };
   }
   async size(symbol: string, riskMoney: number, stopDistance: number) {
     const i = await this.instrument(symbol);

@@ -1,5 +1,6 @@
 /** SQLite through Node's built-in driver, so there is nothing native to install. */
 import { DatabaseSync } from "node:sqlite";
+import type { GuardRow } from "./live/guard";
 import type { DrawnTrade, Position, Trade, Timeframe, Costs } from "@tp/core";
 
 export interface StrategyRow {
@@ -53,6 +54,7 @@ export class Db {
       CREATE TABLE IF NOT EXISTS deployments (id TEXT PRIMARY KEY, started INTEGER NOT NULL, doc TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS trades (deployment TEXT NOT NULL, seq INTEGER NOT NULL, exit_time INTEGER NOT NULL, doc TEXT NOT NULL, PRIMARY KEY (deployment, seq));
       CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, read INTEGER NOT NULL DEFAULT 0, doc TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS guards (key TEXT PRIMARY KEY, doc TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS secrets (id TEXT PRIMARY KEY, kind TEXT NOT NULL, meta TEXT NOT NULL, sealed TEXT NOT NULL);
     `);
   }
@@ -78,6 +80,10 @@ export class Db {
     catch (e) { this.d.exec("ROLLBACK"); throw e; }
   }
   trades(deployment: string): LiveTrade[] { return this.rows<{ doc: string }>("SELECT doc FROM trades WHERE deployment = ? ORDER BY seq", deployment).map((r) => JSON.parse(r.doc)); }
+
+  guards(): GuardRow[] { return this.rows<{ doc: string }>("SELECT doc FROM guards ORDER BY key").map((r) => JSON.parse(r.doc)); }
+  saveGuard(g: GuardRow) { this.run("INSERT INTO guards VALUES (?,?) ON CONFLICT(key) DO UPDATE SET doc = excluded.doc", g.key, j(g)); }
+  deleteGuard(key: string) { this.run("DELETE FROM guards WHERE key = ?", key); }
 
   annotate(deployment: string, seq: number, x: { note: string; tags: string[] }): LiveTrade | null {
     const t = this.trades(deployment).find((y) => y.id === seq);

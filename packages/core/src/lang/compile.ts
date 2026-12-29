@@ -1,5 +1,5 @@
 /** Turns script text into something the engine can run: arrays of signals and exit rules, one value per bar. */
-import { nearNews, nextNews } from "../news";
+import { nearNews, newsFor, nextNews } from "../news";
 import { inSession, inWindow, minuteOfDay, zoneOffset } from "../time";
 import { tfToMs, type BarSeries } from "../types";
 import { resample } from "../indicators";
@@ -270,12 +270,12 @@ export function compile(source: string): CompileResult {
           if (!a) { a = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) a[i] = f(s.t[i] + ms) ? 1 : 0; known.set(key, a); }
           return a;
         };
-        const pad = (ast.avoidNews ?? 0) * 60_000;
+        const pad = (ast.avoidNews ?? 0) * 60_000, news = newsFor(s.symbol);
         return {
           legs: ast.legs,
-          quiet: pad ? flags(`news ${pad}`, (t) => nearNews(t, pad, pad)) : null,
+          quiet: pad ? flags(`news ${pad}`, (t) => nearNews(t, pad, pad, news)) : null,
           // On long bars the next close may already be too late, so look at least one bar ahead.
-          newsExit: ast.closeBeforeNews ? flags(`news exit ${pad}`, (t) => { const e = nextNews(t + 1); return e !== null && e.t <= t + Math.max(pad, ms); }) : null,
+          newsExit: ast.closeBeforeNews ? flags(`news exit ${pad}`, (t) => { const e = nextNews(t + 1, news); return e !== null && e.t <= t + Math.max(pad, ms); }) : null,
           long: ast.long ? ev.arr(ast.long) : null, short: ast.short ? ev.arr(ast.short) : null,
           exitLong: ast.exitLong ? ev.arr(ast.exitLong) : null, exitShort: ast.exitShort ? ev.arr(ast.exitShort) : null,
           allow,

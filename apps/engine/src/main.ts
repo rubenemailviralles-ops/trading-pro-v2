@@ -2,7 +2,8 @@ import { join } from "node:path";
 import { serve } from "@hono/node-server";
 import { config, dataDir } from "./config";
 import { Connections } from "./connections";
-import { alpacaFeed, binanceFeed, bitstampFeed, demoFeed, oandaFeed } from "./data/feeds";
+import { ctraderFeed, alpacaFeed, binanceFeed, bitstampFeed, demoFeed, oandaFeed } from "./data/feeds";
+import { Headlines } from "./data/headlines";
 import { DataService } from "./data/service";
 import { Db } from "./db";
 import { Manager } from "./live/manager";
@@ -12,12 +13,12 @@ import { Vault } from "./vault/vault";
 
 const db = new Db(join(dataDir, "trading-pro.db"));
 const vault = new Vault(config.masterKey);
-const conns = new Connections(db, vault);
-const data = new DataService({ demo: demoFeed, binance: binanceFeed(), bitstamp: bitstampFeed(), oanda: oandaFeed(conns), alpaca: alpacaFeed(conns) }, join(dataDir, "bars"));
+const conns = new Connections(db, vault, config.ctrader);
+const data = new DataService({ demo: demoFeed, binance: binanceFeed(), bitstamp: bitstampFeed(), oanda: oandaFeed(conns), alpaca: alpacaFeed(conns), ctrader: ctraderFeed(conns) }, join(dataDir, "bars"));
 const notify = new Notifier(db, vault);
 const manager = new Manager(db, data, conns, notify, config.allowLive);
 
-const server = serve({ fetch: createServer({ db, data, conns, notify, manager, ...config }).fetch, hostname: config.host, port: config.port }, () => {
+const server = serve({ fetch: createServer({ headlines: new Headlines(fetch, config.headlineFeeds), db, data, conns, notify, manager, ...config }).fetch, hostname: config.host, port: config.port }, () => {
   console.log(`Engine on http://${config.host}:${config.port}. Real-money trading is ${config.allowLive ? "ENABLED" : "off"}.`);
   // Resume only once the port is ours: a second engine started by accident must not trade as well.
   manager.restore();

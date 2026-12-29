@@ -60,7 +60,7 @@ export function translate(input: string): Translation {
   take(/(?:close|exit|flat(?:ten)?|be out)(?:\s+(?:all|any|open|the|my)?\s*(?:trades?|positions?))?\s+before\s+(?:major\s+|big\s+|high[\s-]impact\s+)?news/i, () => rules.push("close before news"));
   take(/(?:avoid|skip|no\s+(?:new\s+)?(?:trades?|trading|entries)|don'?t\s+trade|not\s+trade)\s+(?:(?:around|during|near|on)\s+)?(?:any\s+|major\s+|big\s+|high[\s-]impact\s+|red[\s-]folder\s+)*news(?:\s+(?:events?|releases?))?(?:\s+(?:by|within|for))?(?:\s+(\d+)\s*(m|min|minutes?|h|hours?)\b)?/i, (m) => rules.push(`avoid news ${m[1] ? Number(m[1]) * (/^h/i.test(m[2]) ? 60 : 1) : 30} minutes`));
   if (rules.includes("close before news") && !rules.some((r) => r.startsWith("avoid news"))) rules.push("avoid news 30 minutes");
-  if (rules.some((r) => r.startsWith("avoid news"))) assumptions.push("News means Fed rate decisions, the US jobs report and US inflation");
+  if (rules.some((r) => r.startsWith("avoid news"))) assumptions.push("News means Fed rate decisions, US jobs and US inflation, plus ECB, Bank of England and Bank of Japan decisions on euro, pound and yen markets");
   take(new RegExp(String.raw`(?:move|bring|set)?\s*(?:the\s+)?(?:stop(?:[\s-]?loss)?|sl)?\s*(?:to\s+)?break[\s-]?even\s*(?:at|after|once|when|@)?\s*(?:(?:price|trade|it)?\s*(?:reaches|hits|is up|is at)?\s*)?\+?(\d+(?:\.\d+)?)\s*r\b`, "i"), (m) => rules.push(`breakeven at ${m[1]}R`));
   take(new RegExp(String.raw`(?:use\s+)?(?:an?\s+)?trail(?:ing)?(?:\s+(?:the\s+)?stop(?:[\s-]?loss)?)?\s*(?:by|of|at|with|using|:)?\s*(?:an?\s+)?${Q}(?:\s*(?:after|once|from|when)\s*(?:it\s+)?(?:reaches|hits|up|at)?\s*\+?(\d+(?:\.\d+)?)\s*r\b)?`, "i"),
     (m) => rules.push(`trail ${amount(m[1], m[2])}${m[3] ? ` after ${m[3]}R` : ""}`));

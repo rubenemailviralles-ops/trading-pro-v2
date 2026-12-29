@@ -14,6 +14,7 @@ import type { Db, DeploymentRow, LiveTrade } from "../db";
 import { UncertainError } from "../http";
 import type { Notifier } from "../notify/notifier";
 import type { GroupView } from "./group";
+import type { Exposure, Guard } from "./guard";
 
 const DAY = 86_400_000;
 const RECOVER_AFTER = 10_000;
@@ -30,6 +31,8 @@ export interface RunnerDeps {
   now?: () => number;
   /** Present when several markets share one account. */
   group?: GroupView | null;
+  /** The prop firm guard on this account, looked up each time because it can be added while running. */
+  guard?: () => Guard | null;
   onSnapshot?: (s: Snapshot) => void;
 }
 export interface HookSignal { action: "buy" | "sell" | "close" | "stop"; stop?: number; target?: number }
@@ -72,6 +75,7 @@ export class Runner {
         if (this.fails >= 3) this.event("info", "Connection restored", "The strategy is running normally again.");
         this.fails = 0;
         if (this.d.state.pending) this.message = "Confirming an order with the broker";
+        else if (!this.d.state.pos && this.d.status === "running" && this.deps.guard?.()?.row.state?.locked) this.message = this.deps.guard()!.row.state!.locked === "day" ? "Stopped for today by the prop firm guard" : "Stopped by the prop firm guard";
         else this.message = this.d.status === "paused" ? "Paused: no new trades" : this.d.state.pos ? "In a trade" : this.d.mode === "webhook" ? "Waiting for a TradingView alert" : "Waiting for a signal";
       } catch (e) {
         this.fails++;
@@ -88,6 +92,8 @@ export class Runner {
   private async step(): Promise<void> {
     const now = this.now(), st = this.d.state;
     if (st.pending) await this.resolvePending(now);
+    // With a broker this comes before the prices, so a feed that is down never leaves the account unwatched.
+    if (this.deps.broker) await this.guardCheck(now);
     await this.loadBars(now);
     if (!this.closed.length) { this.message = "The feed has no bars for this symbol"; return; }
 
@@ -108,6 +114,18 @@ export class Runner {
         : this.range(st.pos, this.forming.o, this.forming.h, this.forming.l, Math.floor(this.forming.t / this.ms), false, now);
       if (x) this.finish(x.slips ? this.slip(x.price, st.pos.side, false) : x.price, x.reason, now);
     } else if (st.pos && this.price !== null) this.track(st.pos, this.price);
+    if (!this.deps.broker) await this.guardCheck(now);
+  }
+  private async guardCheck(now: number): Promise<void> {
+    const guard = this.deps.guard?.(), st = this.d.state;
+    if (guard && (await guard.poll(now)).locked && st.pos && !st.leg) await this.exit("guard");
+  }
+  /** What the guard needs to know about this strategy's open trade. */
+  exposure(): Exposure {
+    const { pos: p, unit, qty } = this.d.state, px = this.price;
+    if (!p || px === null) return { pnl: 0, atRisk: 0 };
+    const r = resultR(p, px), money = p.risk * (unit ?? qty), adds = p.scale?.legs.some((l) => l.kind === "add" && !l.done);
+    return { pnl: r * money, atRisk: Math.max(0, r - Math.min(resultR(p, p.stop), adds ? -1 : Infinity)) * money };
   }
 
   private async loadBars(now: number): Promise<void> {
@@ -232,9 +250,13 @@ export class Runner {
 
   private async enter(ev: Evaluated, i: number, side: Side, now: number): Promise<void> {
     if (this.price === null) return;
-    const { group } = this.deps;
+    const { group } = this.deps, guard = this.deps.guard?.() ?? null;
     if (group && !group.claim()) { this.event("info", `${this.d.name}: signal skipped`, `A ${side} signal on ${this.d.symbol}, but ${this.d.group!.maxOpen} ${this.d.group!.maxOpen === 1 ? "trade is" : "trades are"} already open in this group.`); return; }
-    try { await this.enterNow(ev, i, side, now, this.price); } finally { group?.release(); }
+    try {
+      const why = await guard?.claim(this.d.id, this.d.riskPct, now);
+      if (why) { this.event("info", `${this.d.name}: signal skipped`, `${why}.`); return; }
+      await this.enterNow(ev, i, side, now, this.price);
+    } finally { group?.release(); guard?.release(this.d.id); }
   }
   private async enterNow(ev: Evaluated, i: number, side: Side, now: number, price: number): Promise<void> {
     const st = this.d.state, { broker } = this.deps;

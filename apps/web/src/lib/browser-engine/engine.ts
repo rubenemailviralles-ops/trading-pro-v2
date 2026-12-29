@@ -3,8 +3,9 @@
  * live Runner, but stores everything in this browser and only ever trades on paper. There is
  * deliberately no broker code here and nowhere to put a key.
  */
-import { BINANCE_MARKETS, BINANCE_NOTE, BITSTAMP_MARKETS, BITSTAMP_NOTE, DEMO_SYMBOLS, realTrades, compile, tfToMs, translate, type Bar, type BitstampRow, type Costs, type Timeframe } from "@tp/core";
+import { PUBLISHERS, headline, mergeHeadlines, type Headline, type HeadlineList, BINANCE_MARKETS, BINANCE_NOTE, BITSTAMP_MARKETS, BITSTAMP_NOTE, DEMO_SYMBOLS, realTrades, compile, tfToMs, translate, type Bar, type BitstampRow, type Costs, type Timeframe } from "@tp/core";
 import { groupView } from "@tp/engine/group";
+import { Guards, guardKey, guardView, type GuardInput, type GuardRow } from "@tp/engine/guard";
 import { Runner, type Snapshot } from "@tp/engine/runner";
 import { barStore } from "../idb";
 import type { DeploymentRow, EventRow, LiveTrade, StrategyRow, VersionRow } from "@tp/engine/types";
@@ -26,6 +27,9 @@ const db = {
   trades: (d: string) => read<LiveTrade[]>(`trades:${d}`, []),
   closeTrade(d: DeploymentRow, t: LiveTrade) { write(`trades:${d.id}`, [...db.trades(d.id), t]); db.saveDeployment(d); },
   events: () => read<EventRow[]>("events", []),
+  guards: () => read<GuardRow[]>("guards", []),
+  saveGuard: (g: GuardRow) => write("guards", [...db.guards().filter((x) => x.key !== g.key), g]),
+  deleteGuard: (key: string) => write("guards", db.guards().filter((x) => x.key !== key)),
 };
 
 // ---------- Updates to the page
@@ -126,20 +130,39 @@ async function history(source: string, symbol: string, tf: Timeframe, from: numb
   return out;
 }
 
+// ---------- Headlines. Publishers don't let other sites read their feeds from a browser, so this uses a public service that gathers them.
+let news: HeadlineList | null = null;
+async function headlines(): Promise<HeadlineList> {
+  const now = Date.now();
+  if (news && now - news.at < 120_000) return news;
+  try {
+    const r = await fetch("https://cryptocurrency.cv/api/news?limit=100", { signal: AbortSignal.timeout(15_000), referrerPolicy: "no-referrer" });
+    if (!r.ok) throw new Error(String(r.status));
+    const rows = ((await r.json()) as { articles?: { title?: unknown; link?: unknown; source?: unknown; pubDate?: unknown }[] }).articles ?? [];
+    const known = new Map(PUBLISHERS.map((p) => [p.name.toLowerCase(), p.name as string])), all = rows.map((a) => headline(String(a.title ?? "").trim(), String(a.link ?? ""), String(a.source ?? "").slice(0, 40), Date.parse(String(a.pubDate)), now)).filter((h): h is Headline => !!h).map((h) => ({ ...h, source: known.get(h.source.toLowerCase()) ?? h.source }));
+    if (!all.length) throw new Error("empty");
+    return (news = { items: mergeHeadlines([all]), at: now, missing: [] });
+  } catch { if (news) return news; throw new HttpError("The public news service can't be reached from this browser right now. Try again in a minute, or link your server, which reads the news sites directly", 502); }
+}
+
 // ---------- Paper trading. One tab at a time runs it; when that tab closes, the next one takes over.
 const runners = new Map<string, Runner>();
-let leader = false, asked = false;
+let leader = false, asked = false, guards: Guards | null = null;
+function guarded(): Guards {
+  if (!leader || !guards) throw new HttpError("Paper trading is running in another tab. Use that one, or close it", 409);
+  return guards;
+}
 function lead(): void {
   if (asked) return;
   asked = true;
-  const start = () => { leader = true; for (const d of db.deployments()) if (d.status !== "stopped") launch(d); };
+  const start = () => { leader = true; guards = new Guards(db, (kind, title, body) => void notify.emit({ kind, title, body, deploymentId: null, r: null }), () => Promise.reject(new HttpError("Broker accounts need the server version")), (id) => runners.get(id)?.exposure() ?? null); for (const d of db.deployments()) if (d.status !== "stopped") launch(d); };
   if (!navigator.locks) { start(); return; }
   void navigator.locks.request("trading-pro-engine", () => { start(); return new Promise<never>(() => {}); });
 }
 function launch(d: DeploymentRow): void {
   const c = compile(d.script);
   if (!c.ok) return;
-  const r = new Runner(d, c.strategy, { db, notify, broker: null, group: groupView(db, d), bars: (from, to) => bars(d.source, d.symbol, d.tf, from, to), onSnapshot: (s) => listeners.forEach((l) => l.snapshot(s)) });
+  const r = new Runner(d, c.strategy, { db, notify, broker: null, group: groupView(db, d), guard: () => guards?.for(d) ?? null, bars: (from, to) => bars(d.source, d.symbol, d.tf, from, to), onSnapshot: (s) => listeners.forEach((l) => l.snapshot(s)) });
   runners.set(d.id, r);
   const ms = tfToMs(d.tf), every = d.source === "demo" ? 1000 : 5000;
   const loop = async () => { await r.tick(); if (runners.get(d.id) !== r) return; const now = Date.now(); setTimeout(() => void loop(), Math.min(every, (Math.floor(now / ms) + 1) * ms + 400 - now)); };
@@ -170,6 +193,11 @@ async function route(method: string, url: string, body: unknown): Promise<unknow
     case "GET bars": return history(q.get("source")!, q.get("symbol")!, q.get("tf") as Timeframe, Number(q.get("from")), Number(q.get("to")));
     case "POST translate": return translate((body as { text: string }).text);
     case "GET connections": case "GET channels": return [];
+    case "GET headlines": return headlines();
+    case "GET guards": return (guards?.list() ?? db.guards().map(guardView));
+    case "PUT guards": guarded().set(decodeURIComponent(id), body as GuardInput); return ok;
+    case "POST guards/reset": guarded().get(decodeURIComponent(id))?.reset(); return ok;
+    case "DELETE guards": guarded().remove(decodeURIComponent(id)); return ok;
     case "GET events": return db.events().slice(0, 100);
     case "POST events": write("events", db.events().map((e) => ({ ...e, read: true }))); return ok;
 
@@ -211,7 +239,7 @@ async function route(method: string, url: string, body: unknown): Promise<unknow
         for (const m of b.markets) out.push(await route("POST", "/deployments", { ...(body as object), ...m, group }));
         return out;
       }
-      const x = body as { group?: DeploymentRow["group"]; strategyId?: string; name: string; script: string; mode: string; source: string; symbol: string; tf: Timeframe; costs: Costs; connectionId: string | null; riskPct: number; maxDailyLossR: number; startEquity: number; expected?: DeploymentRow["expected"] };
+      const x = body as { guard?: GuardInput; group?: DeploymentRow["group"]; strategyId?: string; name: string; script: string; mode: string; source: string; symbol: string; tf: Timeframe; costs: Costs; connectionId: string | null; riskPct: number; maxDailyLossR: number; startEquity: number; expected?: DeploymentRow["expected"] };
       if (x.connectionId || x.mode !== "script") throw new HttpError("Broker trading and alerts need the server version", 403);
       const c = compile(x.script);
       if (!c.ok) throw new HttpError(`Line ${c.errors[0].line}: ${c.errors[0].message}`);
@@ -220,6 +248,7 @@ async function route(method: string, url: string, body: unknown): Promise<unknow
         id: crypto.randomUUID(), strategyId: x.strategyId ?? null, name: x.name, script: x.script, mode: "script", hookToken: null, source: x.source, symbol: x.symbol, tf: x.tf, costs: x.costs, connectionId: null, env: "paper",
         riskPct: x.riskPct, maxDailyLossR: x.maxDailyLossR, expected: x.expected ?? null, status: "running", startedAt: now, startEquity: x.startEquity, state: { pos: null, qty: 0, ref: null, pending: null, lastBar: 0, equity: x.startEquity, seq: 0 },
       };
+      if (x.guard) guarded().set(guardKey(d), x.guard);
       db.saveDeployment(d); launch(d);
       notify.emit({ kind: "info", title: `${d.name} started`, body: `${d.symbol} ${d.tf}, simulated paper fills while this page is open.`, deploymentId: d.id, r: null });
       return d;
@@ -233,7 +262,7 @@ async function route(method: string, url: string, body: unknown): Promise<unknow
       if (!t) throw new HttpError("That trade doesn't exist", 404);
       Object.assign(t, b); write(`trades:${id}`, all); return t;
     }
-    case "DELETE deployments": if (runners.has(id)) throw new HttpError("Stop it before deleting it", 409); drop(`deployment:${id}`); drop(`trades:${id}`); return ok;
+    case "DELETE deployments": if (runners.has(id)) throw new HttpError("Stop it before deleting it", 409); drop(`deployment:${id}`); drop(`trades:${id}`); guards?.tidy(); return ok;
   }
   throw new HttpError("That needs the server version", 404);
 }

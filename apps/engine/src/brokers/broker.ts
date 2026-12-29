@@ -14,7 +14,8 @@ export type TradeStatus = { open: true } | { open: false; price: number; time: n
  * is resting AT THE BROKER, so the position stays protected if this machine loses power.
  */
 export interface Broker {
-  account(): Promise<{ equity: number; currency: string }>;
+  /** Equity counts open trades; balance does not. */
+  account(): Promise<{ equity: number; currency: string; balance?: number }>;
   /** Quantity that loses `riskMoney` (account currency) if price moves `stopDistance`. Rounded down to a legal size; 0 if too small. */
   size(symbol: string, riskMoney: number, stopDistance: number, price: number): Promise<number>;
   open(req: OpenRequest): Promise<OpenFill>;

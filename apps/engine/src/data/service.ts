@@ -36,7 +36,7 @@ export class DataService {
     return parts.flat().filter((b) => b.t >= from && b.t < to);
   }
   private async chunk(feed: Feed, source: string, symbol: string, tf: Timeframe, start: number, span: number): Promise<Bar[]> {
-    const file = join(this.dir, source, symbol, tf, `${start}.f64`), end = start + span;
+    const file = join(this.dir, feed.cacheAs ? `${source}-${feed.cacheAs()}` : source, symbol, tf, `${start}.f64`), end = start + span;
     // An hour of grace lets the exchange finalise its last bars.
     const settled = end < Date.now() - 3_600_000;
     if (settled && existsSync(file)) {

@@ -72,7 +72,8 @@ function Markets({ open, setOpen }: { open: boolean; setOpen: (o: boolean) => vo
             <p className="mb-3 text-sm text-ink2">{s.note}</p>
             {!s.connected ? <Link href="/connections" className="text-sm text-sel hover:underline">Add a {s.label} connection</Link> : <>
               <div className="grid grid-cols-2 gap-1">{s.symbols.map((x) => <button key={x.id} type="button" aria-pressed={market.symbol === x.id} onClick={() => choose(s.id, x.id)} className={cn("rounded-sm border px-3 py-2 text-left hover:bg-raised", market.symbol === x.id && "border-ink2")}><span className="font-medium">{x.id}</span><span className="block text-xs text-ink3">{x.label}</span></button>)}</div>
-              {s.id !== "demo" && <form className="mt-3 flex gap-2" onSubmit={(e) => { e.preventDefault(); if (custom.trim()) choose(s.id, custom.trim().toUpperCase()); }}><Input value={custom} onChange={(e) => setCustom(e.target.value)} placeholder="Another symbol" aria-label="Another symbol" /><Button type="submit" disabled={!custom.trim()}>Use</Button></form>}
+              {!!s.more?.length && <Select label="More markets" className="mt-3 w-full" value="" onChange={(v) => choose(s.id, v)} options={[{ value: "", label: `${s.more.length} more markets` }, ...s.more.map((x) => ({ value: x.id, label: x.label && x.label !== x.id ? `${x.id}, ${x.label}` : x.id }))]} />}
+              {s.id !== "demo" && <form className="mt-3 flex gap-2" onSubmit={(e) => { e.preventDefault(); if (custom.trim()) choose(s.id, s.id === "ctrader" ? custom.trim() : custom.trim().toUpperCase()); }}><Input value={custom} onChange={(e) => setCustom(e.target.value)} placeholder="Another symbol" aria-label="Another symbol" /><Button type="submit" disabled={!custom.trim()}>Use</Button></form>}
             </>}
           </>}
         </div>

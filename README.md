@@ -6,7 +6,7 @@ Write a trading strategy in plain words, watch it trade through history bar by b
 
 It works straight away in the browser. To trade around the clock, link it to your own server, which holds your encrypted broker keys and keeps trading when the app is closed.
 
-> **Before you trade real money.** The OANDA, Alpaca and Binance connections follow each broker's published API and are tested against simulated servers, not real accounts. Run each one on a practice account first and compare every order with the broker's own screen. Nothing here is financial advice.
+> **Before you trade real money.** The OANDA, Alpaca, Binance and cTrader connections follow each broker's published API and are tested against simulated servers, not real accounts. Run each one on a practice account first and compare every order with the broker's own screen. Nothing here is financial advice.
 
 ## Run it around the clock
 
@@ -61,7 +61,7 @@ npm start
 
 | Stage | What it does |
 |---|---|
-| **Build** | Turns a description into readable rules, and updates results as you edit. Versions and Pine Script export. |
+| **Build** | Turns a description into readable rules, and updates results as you edit. Versions, and export to TradingView and MetaTrader 5. |
 | **Replay** | Plays the backtest on the chart from 0.5 bars a second to as fast as the screen draws. Shows entries, stops as they moved, targets, peak profit and R for every trade. |
 | **Analyze** | Metrics, sessions, calendar, hour and weekday, distribution, months. Every filter updates everything. |
 | **Stress test** | Settings sweep with walk-forward, other markets, Monte Carlo, prop firm challenge rules. |
@@ -118,10 +118,24 @@ Trade management and news:
 |---|---|
 | `take 50% at 1R` | Banks part of the trade there. Up to four lines. |
 | `add 50% at 1R`, `add 50% at -0.5R` | Adds to a winner, or on a dip. The first entry is made smaller, so with every add filled and the stop hit the trade still loses about 1R. |
-| `avoid news 30 minutes` | No entries that close to Fed rate decisions, the US jobs report or US inflation. |
+| `avoid news 30 minutes` | No entries that close to major news for that market (below). |
 | `close before news` | Also closes open trades before them. |
 
-Percentages are shares of the first entry. The news dates are the published ones from federalreserve.gov and bls.gov, from 2015 to the end of 2027, and sit in `packages/core/src/news.ts`. Surprise announcements are not in it, and neither is news from other countries.
+Percentages are shares of the first entry. Every market avoids Fed rate decisions, the US jobs report and US inflation. Markets in euro, pound or yen also avoid the rate decisions of the European Central Bank, the Bank of England or the Bank of Japan. The Bank of Japan publishes no exact time, so the whole window from 11:00 to 14:00 in Tokyo counts. The dates are the published ones from each bank and statistics office, from 2015 to the end of 2027, and sit in `packages/core/src/news.ts`. Surprise announcements are not in it, and neither are jobs or inflation figures outside the US.
+
+The **News** page shows what is coming up, with crypto headlines from CoinDesk, Cointelegraph, Decrypt, The Block and Bitcoin Magazine. A server reads the publishers' own feeds. Without one, the app asks cryptocurrency.cv, a free public service that gathers them, because publishers don't allow direct reading from a browser. Strategies never trade on headlines.
+
+### Prop firm guard
+
+Switch it on under **Deploy**. Enter the account size, the daily and total loss limits and the time zone of the firm's midnight. It watches the whole account, open trades included, and at 80% of either limit (you choose the share) it closes every trade the app opened and stops. A daily stop lifts at the firm's midnight. A total stop stays until you reset it. It also refuses a trade that could take the account past that level if it and every open trade lost. The meters are on the **Live** page.
+
+A sudden gap can still go past a limit, and it can't close trades you opened elsewhere. Firms change their rules and some forbid automated trading or shared servers, so confirm yours in writing.
+
+### Run it in MetaTrader 5
+
+**Export** on the Build page writes an Expert Advisor: put the file in `MQL5/Experts`, compile it in MetaEditor and try it in the Strategy Tester. It carries its own copies of the app's indicators, sessions and news dates, and sizes each trade from the stop. Set **BrokerClock** to match your broker; if it is wrong the EA says so and takes no trades. It has to run on a computer or server where MetaTrader stays open.
+
+The tests compile each export as C++ against a small simulated MetaTrader and check that it takes the same trades as the backtest. It has not been compiled in MetaEditor itself, so report anything it complains about.
 
 It is a small language rather than JavaScript or Python so that a strategy can never run arbitrary code on the machine that holds your broker keys. The full reference is on the Build page.
 
@@ -165,6 +179,7 @@ Copy `.env.example` to `.env`. Everything is optional.
 | Bitstamp | Bitcoin since 2011, other coins and the euro since 2016 or 2017. Testing and paper only | Nothing |
 | Binance futures | Crypto perpetuals, Bitcoin since 2019 | Nothing |
 | OANDA | Forex, gold, indices | A connection. Practice accounts are free. |
+| cTrader | Whatever your broker offers there | A connection. Demo accounts are free. |
 | Alpaca | US stocks and ETFs | A connection. Paper accounts are free. |
 | CSV | Anything | A file from TradingView (chart menu, Export chart data) or MetaTrader |
 
@@ -180,6 +195,10 @@ Open **Connections**. Each key is checked with the broker before it is stored.
 - **Alpaca**: switch the dashboard to paper or live, then generate a key pair.
 - **Binance futures**: create a key with futures trading on and withdrawals off, limited to your IP address. The account must be in one-way mode. For practice, use the futures demo site.
 
+- **cTrader**: sign in at [openapi.ctrader.com](https://openapi.ctrader.com) and add an application. Copy the address the app shows under **Connect cTrader** into its redirect list, but not as the first entry. Once cTrader has approved it, enter its client ID and secret, sign in on cTrader's own page and pick your accounts. The sign-in renews itself about every 25 days while the server runs. Enter these on your own server only, never in a chat or in this repository.
+
+cTrader entries leave with a stop attached at the planned distance, which is set to the exact price as soon as the order fills. If that is refused, the trade is closed.
+
 With OANDA and Alpaca, the stop goes in together with the entry. On Binance it follows immediately after, and if it is refused the entry is closed. Either way the stop rests at the broker, so it holds even if this machine is off. Moving a trailing stop needs the engine running.
 
 Use one account per symbol. The app refuses to trade a symbol the account already holds.
@@ -191,7 +210,7 @@ Use one account per symbol. The app refuses to trade a symbol the account alread
 3. Add a connection with **Real money** selected.
 4. On Deploy, type the strategy's name to confirm.
 
-Every deployment has a daily loss limit. **Close and stop everything** on the Live page closes all trades at market price.
+Every deployment has a daily loss limit, and the prop firm guard can watch the whole account. **Close and stop everything** on the Live page closes all trades at market price.
 
 ## TradingView alerts
 
@@ -219,7 +238,7 @@ Live trading needs the engine running all the time, so use a machine that doesn'
 
 ```
 packages/core      Pure TypeScript, no I/O. Runs in the browser and in Node.
-  lang/            Rule language: parser, compiler, Pine export
+  lang/            Rule language: parser, compiler, Pine and MQL5 export
   indicators/      Indicators over typed arrays
   engine/          Position logic and backtester
   analytics/       Metrics, sessions, calendar, findings

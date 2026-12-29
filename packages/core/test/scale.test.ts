@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { DEMO_SYMBOLS, DemoMarket, NEWS, compile, defaultCosts, nearNews, parse, runBacktest, runTogether, seriesFromBars, toPine, translate, type Bar } from "../src/index";
+import { newsFor, newsName, newsRegions, DEMO_SYMBOLS, DemoMarket, NEWS, compile, defaultCosts, nearNews, parse, runBacktest, runTogether, seriesFromBars, toPine, translate, type Bar } from "../src/index";
 
 const free = { costs: { commissionBps: 0, slippageBps: 0 }, startEquity: 10_000 }, ms = 900_000, T0 = Date.UTC(2025, 0, 6);
 const ok = (s: string) => { const r = compile(s); if (!r.ok) throw new Error(JSON.stringify(r.errors)); return r.strategy; };
@@ -42,19 +42,28 @@ test("over long random history, scaled trades stay within what the rules allow",
 
 describe("news calendar", () => {
   test("official times, following New York daylight saving", () => {
-    const has = (iso: string, kind: string) => expect(NEWS.some((e) => e.t === Date.parse(iso) && e.kind === kind), iso).toBe(true);
+    const has = (iso: string, kind: string, region = "us") => expect(NEWS.some((e) => e.t === Date.parse(iso) && e.kind === kind && e.region === region), iso).toBe(true);
+    has("2022-06-09T11:45Z", "rates", "eu"); has("2022-07-21T12:15Z", "rates", "eu"); has("2027-02-04T13:15Z", "rates", "eu"); has("2022-09-22T11:00Z", "rates", "uk"); has("2026-12-17T12:00Z", "rates", "uk"); has("2027-01-22T02:00Z", "rates", "jp");
     has("2026-01-09T13:30Z", "jobs"); has("2026-07-02T12:30Z", "jobs"); has("2026-12-09T19:00Z", "rates"); has("2026-06-17T18:00Z", "rates"); has("2025-12-18T13:30Z", "inflation"); has("2025-11-20T13:30Z", "jobs");
   });
   test("no typing slips: all on weekdays, right number per year, no duplicates", () => {
-    expect(NEWS.every((e) => { const d = new Date(e.t).getUTCDay(); return d > 0 && d < 6; })).toBe(true); expect(new Set(NEWS.map((e) => `${e.kind}${e.t}`)).size).toBe(NEWS.length);
-    for (let y = 2015; y <= 2027; y++) { const n = (k: string) => NEWS.filter((e) => e.kind === k && new Date(e.t).getUTCFullYear() === y).length; expect([y, n("rates"), n("jobs"), n("inflation")]).toEqual([y, y === 2020 ? 7 : 8, y === 2025 ? 11 : 12, y === 2025 ? 11 : 12]); }
+    expect(NEWS.every((e) => { const d = new Date(e.t).getUTCDay(); return d > 0 && d < 6; })).toBe(true); expect(new Set(NEWS.map((e) => `${newsName(e)}${e.t}`)).size).toBe(NEWS.length);
+    for (let y = 2015; y <= 2027; y++) { const n = (k: string, region = "us") => NEWS.filter((e) => e.kind === k && e.region === region && new Date(e.t).getUTCFullYear() === y).length; expect([y, n("rates"), n("jobs"), n("inflation")]).toEqual([y, y === 2020 ? 7 : 8, y === 2025 ? 11 : 12, y === 2025 ? 11 : 12]); expect([y, n("rates", "eu"), n("rates", "uk"), n("rates", "jp")]).toEqual([y, 8, y === 2015 ? 12 : y === 2016 ? 11 : 8, y === 2015 ? 14 : y === 2020 ? 7 : 8]); }
+    // The ECB meets on Wednesdays and Thursdays, the Bank of England announces on Thursdays but for one Monday after an election.
+    expect(NEWS.filter((e) => e.region === "eu" && ![3, 4].includes(new Date(e.t).getUTCDay()))).toEqual([]); expect(NEWS.filter((e) => e.region === "uk" && new Date(e.t).getUTCDay() !== 4)).toHaveLength(1);
     expect(NEWS.filter((e) => e.kind === "jobs" && new Date(e.t).getUTCDay() !== 5).length).toBeLessThan(10);
+  });
+  test("each market avoids the news of its own currencies", () => {
+    expect(newsRegions("BTCUSDT")).toEqual(["us"]); expect(newsRegions("EUR_USD")).toEqual(["us", "eu"]); expect(newsRegions("GBP_JPY")).toEqual(["us", "uk", "jp"]); expect(newsRegions("GER40")).toEqual(["us", "eu"]);
+    const boj = Date.parse("2027-01-22T02:00Z"), m = 60_000, jp = newsFor("USD_JPY"); expect(nearNews(boj - 31 * m, 30 * m, 30 * m, jp)).toBe(false); expect(nearNews(boj - 30 * m, 30 * m, 30 * m, jp)).toBe(true);
+    // No exact time is published, so the whole window is quiet.
+    expect(nearNews(boj + 150 * m, 30 * m, 30 * m, jp)).toBe(true); expect(nearNews(boj + 210 * m, 30 * m, 30 * m, jp)).toBe(true); expect(nearNews(boj + 211 * m, 30 * m, 30 * m, jp)).toBe(false); expect(nearNews(boj, 30 * m, 30 * m, newsFor("EUR_USD"))).toBe(false);
   });
   test("no entries near news, and open trades can be closed before it", () => {
     const s = seriesFromBars("B", "15m", new DemoMarket(DEMO_SYMBOLS["SIM-BTCUSD"]).bars("15m", Date.UTC(2025, 0, 1), Date.UTC(2026, 0, 1))), src = "long when close > open\nstop 2 * atr(14)\ntarget 4R\n";
-    const near = (t: number) => nearNews(t, 60 * 60_000, 60 * 60_000), all = runBacktest(ok(src), s, free).trades, quiet = runBacktest(ok(`${src}avoid news 60 minutes\nclose before news`), s, free).trades;
+    const near = (t: number) => nearNews(t, 60 * 60_000, 60 * 60_000, newsFor("B")), all = runBacktest(ok(src), s, free).trades, quiet = runBacktest(ok(`${src}avoid news 60 minutes\nclose before news`), s, free).trades;
     expect(all.some((t) => near(t.entryTime))).toBe(true); expect(quiet.some((t) => near(t.entryTime))).toBe(false); expect(quiet.some((t) => t.reason === "news")).toBe(true);
-    for (const t of quiet) for (const e of NEWS) expect(t.entryTime < e.t && t.exitTime >= e.t).toBe(false);
+    for (const t of quiet) for (const e of newsFor("B")) expect(t.entryTime < e.t && t.exitTime >= e.t).toBe(false);
   });
 });
 

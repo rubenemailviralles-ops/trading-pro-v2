@@ -97,7 +97,7 @@ export const Slider = ({ label, valueText, className, ...p }: ComponentProps<typ
   </Sl.Root>
 );
 export const Switch = ({ label, ...p }: ComponentProps<typeof Sw.Root> & { label: string }) => (
-  <Sw.Root aria-label={label} className="h-4.5 w-8 shrink-0 rounded-full bg-line2 transition-colors data-[state=checked]:bg-sel" {...p}><Sw.Thumb className="block size-3.5 translate-x-0.5 rounded-full bg-ink transition-transform data-[state=checked]:translate-x-4" /></Sw.Root>
+  <Sw.Root aria-label={label} className="h-4.5 w-8 shrink-0 rounded-full bg-line2 transition-colors data-[state=checked]:bg-sel pointer-coarse:h-8 pointer-coarse:w-14" {...p}><Sw.Thumb className="block size-3.5 translate-x-0.5 rounded-full bg-ink transition-transform data-[state=checked]:translate-x-4 pointer-coarse:size-6 pointer-coarse:translate-x-1 pointer-coarse:data-[state=checked]:translate-x-7" /></Sw.Root>
 );
 
 /** Small set of mutually exclusive choices. */

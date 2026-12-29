@@ -27,6 +27,17 @@ test("the browser edition works with no server: write, replay, stress, paper tra
   expect(errors).toEqual([]); expect(outside, "nothing is sent anywhere").toEqual([]);
 });
 
+test("the browser edition: guard on paper, and headlines from the public service", async ({ page: p }) => {
+  const now = Date.now(), items = [{ title: "Bitcoin steady", link: "https://news.example/1", source: "CoinTelegraph", pubDate: new Date(now - 6e5).toISOString() }, { title: "Nasty", link: "javascript:alert(1)", source: "X", pubDate: new Date(now).toISOString() }];
+  await p.route("https://cryptocurrency.cv/**", (r) => r.fulfill({ json: { articles: items }, headers: { "access-control-allow-origin": "*" } }));
+  await p.goto(`${HOME}news/`); await expect(p.getByRole("link", { name: /Bitcoin steady/ })).toContainText("Cointelegraph"); await expect(p.getByText("Nasty")).toHaveCount(0); await expect(p.getByText("Coming up")).toBeVisible();
+  await p.goto(HOME); await p.getByRole("button", { name: /^Channel breakout/ }).last().click(); await p.waitForURL(/\/s\/\?id=/); await expect(p.locator("#result .text-3xl")).toBeVisible({ timeout: 30_000 });
+  await p.getByRole("navigation", { name: "Strategy stages" }).getByRole("button", { name: "Deploy" }).first().click(); await p.getByRole("switch", { name: "Prop firm guard" }).click(); await p.getByLabel("Account value at the start of today").fill("10450");
+  await p.getByRole("button", { name: "Start paper trading" }).click(); await p.waitForURL(/\/live\/view/); await expect(p.getByText("Stopped for today by the prop firm guard")).toBeVisible({ timeout: 60_000 });
+  await p.goto(`${HOME}live/`); await expect(p.getByText(/Trades again at midnight in Prague/)).toBeVisible();
+  await p.goto(`${HOME}ctrader/`); await expect(p.getByText("cTrader sent no sign-in")).toBeVisible();
+});
+
 test("linked to a server, it trades with the app closed", async ({ browser, request }) => {
   const state = async () => (await request.get("http://127.0.0.1:4300/state")).json() as Promise<{ position: number; algos: Record<string, string>[] }>;
   let c = await browser.newContext(), p = await c.newPage(); const errors: string[] = []; p.on("pageerror", (e) => errors.push(e.message));

@@ -9,12 +9,13 @@ import type { Db, DeploymentRow } from "../db";
 import { AppError } from "../http";
 import type { Notifier } from "../notify/notifier";
 import { groupView } from "./group";
+import { Guards, guardKey, type GuardInput } from "./guard";
 import { Runner, type Snapshot } from "./runner";
 
 export interface DeployInput {
   strategyId?: string; name: string; script: string; mode: "script" | "webhook";
   source: string; symbol: string; tf: Timeframe; costs: Costs; connectionId: string | null;
-  riskPct: number; maxDailyLossR: number; startEquity: number; confirm?: string; expected?: DeploymentRow["expected"]; group?: DeploymentRow["group"];
+  riskPct: number; maxDailyLossR: number; startEquity: number; confirm?: string; expected?: DeploymentRow["expected"]; group?: DeploymentRow["group"]; guard?: GuardInput;
 }
 export interface TogetherInput { markets: { symbol: string; costs: Costs; expected?: DeploymentRow["expected"] }[]; maxOpen: number }
 
@@ -22,7 +23,10 @@ export class Manager {
   private runners = new Map<string, Runner>();
   private timers = new Map<string, NodeJS.Timeout>();
   private listeners = new Set<(s: Snapshot) => void>();
-  constructor(private db: Db, private data: DataService, private conns: Connections, private notify: Notifier, private allowLive: boolean) {}
+  readonly guards: Guards;
+  constructor(private db: Db, private data: DataService, private conns: Connections, private notify: Notifier, private allowLive: boolean) {
+    this.guards = new Guards(db, (kind, title, body) => void notify.emit({ kind, title, body, deploymentId: null, r: null }), (id) => makeBroker(conns.get(id), conns.ctrader).account(), (id) => this.runners.get(id)?.exposure() ?? null);
+  }
 
   subscribe(l: (s: Snapshot) => void): () => void { this.listeners.add(l); return () => void this.listeners.delete(l); }
 
@@ -37,11 +41,13 @@ export class Manager {
     const c = d.mode === "script" ? compile(d.script) : null;
     if (c && !c.ok) throw new AppError(`Line ${c.errors[0].line}: ${c.errors[0].message}`);
     let broker: Broker | null = null;
-    if (d.connectionId) broker = makeBroker(this.conns.get(d.connectionId));
-    const feed = this.data.feed(d.source);
+    if (d.connectionId) broker = makeBroker(this.conns.get(d.connectionId), this.conns.ctrader);
+    const feed = this.data.feed(d.source), own = d.connectionId ? this.conns.get(d.connectionId) : null;
+    // Brokers on cTrader differ in price and symbols, so a strategy watches the very account it trades.
+    const ct = own?.provider === "ctrader" ? own : d.source === "ctrader" ? this.conns.forData("ctrader") : null;
     const r = new Runner(d, c?.ok ? c.strategy : null, {
-      db: this.db, notify: this.notify, broker, group: groupView(this.db, d),
-      bars: (from: number, to: number): Promise<Bar[]> => feed.bars(d.symbol, d.tf, from, to),
+      db: this.db, notify: this.notify, broker, group: groupView(this.db, d), guard: () => this.guards.for(d),
+      bars: (from: number, to: number): Promise<Bar[]> => (ct?.provider === "ctrader" ? this.conns.ctrader.account({ env: ct.env, accountId: Number(ct.accountId), grantId: ct.grantId }).live(d.symbol, d.tf, from, to) : feed.bars(d.symbol, d.tf, from, to)),
       onSnapshot: (s) => { for (const l of this.listeners) l(s); },
     });
     this.runners.set(d.id, r);
@@ -80,7 +86,7 @@ export class Manager {
       if (clash) throw new AppError(`${clash.name} already trades ${x.symbol} on this account. Two strategies on one symbol would close each other's trades`, 409);
     }
     const c = x.mode === "script" ? compile(x.script) : null;
-    if (conn && c?.ok && c.strategy.ast.legs.length && !makeBroker(conn).leg) throw new AppError("Alpaca keeps the shares locked under the stop, so \"take\" and \"add\" lines can't run there safely. Remove them, or use paper, OANDA or Binance");
+    if (conn && c?.ok && c.strategy.ast.legs.length && !makeBroker(conn, this.conns.ctrader).leg) throw new AppError("Alpaca keeps the shares locked under the stop, so \"take\" and \"add\" lines can't run there safely. Remove them, or use paper, OANDA, cTrader or Binance");
     const now = Date.now();
     const d: DeploymentRow = {
       group: x.group ?? null,
@@ -90,7 +96,9 @@ export class Manager {
       riskPct: x.riskPct, maxDailyLossR: x.maxDailyLossR, expected: x.expected ?? null, status: "running", startedAt: now, startEquity: x.startEquity,
       state: { pos: null, qty: 0, ref: null, pending: null, lastBar: 0, equity: x.startEquity, seq: 0 },
     };
-    this.launch(d);
+    // Saved first: the guard adds up the account from what is stored.
+    if (x.guard) this.guards.set(guardKey(d), x.guard);
+    try { this.launch(d); } catch (e) { this.guards.tidy(); throw e; }
     this.db.saveDeployment(d);
     this.notify.emit({ kind: "info", title: `${d.name} started`, body: `${d.symbol} ${d.tf}, ${d.env === "live" ? "real money" : d.env === "practice" ? "broker practice account" : "simulated paper fills"}.`, deploymentId: d.id, r: null });
     return d;
