@@ -71,6 +71,8 @@ async function main() {
   check(!sh(`run-as ${APP} cat shared_prefs/shell.xml`).includes(SECRET), "nor in the app's own files");
 
   log("Starting a strategy, then loading the page again: no PIN needed");
+  // It enters when a minute ends, so start early in one: the phone must be asleep before the first trade.
+  await until("a new minute", () => Date.now() % 60_000 > 2000 && Date.now() % 60_000 < 15_000, 70_000);
   await p.run(`(() => { const c = JSON.parse(localStorage.getItem("tp:keys")).list[0].id; localStorage.setItem("tp:deployment:lock-test", JSON.stringify({ group: null, id: "lock-test-0001", strategyId: null, name: "Lock test", script: 'strategy "Always long"\\nlong when close > 0\\nstop 5%\\nrisk 1%\\n', mode: "script", hookToken: null, source: "bybit", symbol: "BTCUSDT", tf: "1m", costs: { commissionBps: 5.5, slippageBps: 1 }, connectionId: c, env: "practice", riskPct: 1, maxDailyLossR: 3, expected: null, status: "running", startedAt: Date.now(), startEquity: 10000, state: { pos: null, qty: 0, ref: null, pending: null, lastBar: 0, equity: 10000, seq: 0 } })); location.href = "/trading-pro-v2/live/"; })()`);
   await until("the first price check", async () => (await state()).polls.length > 0);
   await until("the permanent notification", () => sh("dumpsys notification --noredact").includes("1 strategy running")); shot("4-running");
