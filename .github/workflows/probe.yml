@@ -1,0 +1,43 @@
+name: Probe
+on: { push: { branches: [probe-phone-trading] } }
+permissions: { contents: read }
+jobs:
+  cors:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          O=https://rubenemailviralles-ops.github.io
+          pre() { echo "== $1 $2"; curl -s -m 20 -o /dev/null -D - -X OPTIONS -H "Origin: $O" -H "Access-Control-Request-Method: $1" -H "Access-Control-Request-Headers: $3" "$2" | grep -iE "^HTTP|access-control" || echo none; }
+          pre GET https://api-fxpractice.oanda.com/v3/accounts authorization
+          pre POST https://api-fxpractice.oanda.com/v3/accounts/x/orders authorization,content-type
+          pre PUT https://api-fxpractice.oanda.com/v3/accounts/x/trades/1/close authorization,content-type
+          pre GET https://api-fxtrade.oanda.com/v3/accounts authorization
+          pre POST https://paper-api.alpaca.markets/v2/orders apca-api-key-id,apca-api-secret-key,content-type
+          pre GET https://demo-fapi.binance.com/fapi/v3/account x-mbx-apikey
+          pre GET https://fapi.binance.com/fapi/v3/account x-mbx-apikey
+          echo "== simple GETs"
+          for u in https://api-fxpractice.oanda.com/v3/accounts "https://openapi.ctrader.com/apps/token?grant_type=authorization_code&code=x&redirect_uri=x&client_id=x&client_secret=x"; do echo "$u" | cut -c1-60; curl -s -m 20 -D - -H "Origin: $O" "$u" | head -c 1500 | grep -viE "set-cookie"; echo; done
+          cat > ws.mjs <<'J'
+          for (const h of ["demo","live"]) await new Promise((ok) => { const w = new WebSocket(`wss://${h}.ctraderapi.com:5036`); const t = setTimeout(() => { console.log(h, "timeout"); w.close(); ok(); }, 15000);
+            w.onopen = () => { console.log(h, "open"); w.send(JSON.stringify({ clientMsgId: "1", payloadType: 2100, payload: { clientId: "x", clientSecret: "x" } })); };
+            w.onmessage = (e) => { console.log(h, typeof e.data, String(e.data).slice(0, 300)); clearTimeout(t); w.close(); ok(); }; w.onerror = () => console.log(h, "error"); w.onclose = (e) => { console.log(h, "closed", e.code); clearTimeout(t); ok(); }; });
+          J
+          node ws.mjs
+          echo "== upgrade with a site origin"; curl -s -m 10 --http1.1 -o /dev/null -D - -H "Origin: $O" -H "Connection: Upgrade" -H "Upgrade: websocket" -H "Sec-WebSocket-Version: 13" -H "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==" https://demo.ctraderapi.com:5036/ || true
+  algo:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: "6.0.x" }
+      - run: |
+          mkdir -p Bot/Bot && cd Bot/Bot
+          cat > Bot.csproj <<'X'
+          <Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net6.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="cTrader.Automate" Version="*" /></ItemGroup></Project>
+          X
+          cat > Bot.cs <<'X'
+          using cAlgo.API;
+          namespace cAlgo.Robots { [Robot(AccessRights = AccessRights.None)] public class ProbeBot : Robot { [Parameter("Strategy", DefaultValue = "")] public string Code { get; set; } protected override void OnStart() { Print(Code); } } }
+          X
+          dotnet build -c Release 2>&1 | tail -25
+          find / -name "*.algo" -not -path "/proc/*" 2>/dev/null | xargs -r ls -la
+          ls ~/.nuget/packages/ctrader.automate/*; find ~/.nuget/packages/ctrader.automate -name "*.dll" -o -name "*.xml" | head -20
