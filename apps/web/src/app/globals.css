@@ -1,0 +1,68 @@
+@import "tailwindcss";
+/* A phone held sideways: plenty of width, very little height. */
+@custom-variant short (@media (max-height: 500px));
+
+/*
+ * Colour carries one meaning each, and nothing is decorated with these:
+ *   up / down   results in R          sel   selection, focus, practice accounts
+ *   live        real money, only ever real money
+ */
+@theme {
+  --color-*: initial;
+  --color-bg: #10151c;
+  --color-panel: #171c24;
+  --color-raised: #1f2630;
+  --color-hover: #262e3a;
+  --color-line: #29313d;
+  --color-line2: #3a4453;
+  --color-ink: #e8ecf1;
+  --color-ink2: #a9b3c1;
+  --color-ink3: #8491a3;
+  --color-up: #2fbf94;
+  --color-down: #f1686b;
+  --color-sel: #6ba5f7;
+  --color-live: #e6ac3f;
+  --font-sans: "Archivo Variable", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
+  --radius-*: initial;
+  --radius-sm: 3px;
+  --radius-md: 5px;
+  --text-xs: 11.5px;
+  --text-sm: 13px;
+  --text-base: 14px;
+  --text-lg: 17px;
+  --text-xl: 21px;
+  --text-2xl: 28px;
+  --text-3xl: 38px;
+}
+
+@layer base {
+  html { color-scheme: dark; }
+  body { background: var(--color-bg); color: var(--color-ink); font: 400 14px/1.45 var(--font-sans); -webkit-font-smoothing: antialiased; }
+  *, ::before, ::after { border-color: var(--color-line); }
+  button, [role="button"], summary, label[for], select { cursor: pointer; }
+  button:disabled { cursor: not-allowed; }
+  :focus-visible { outline: 2px solid var(--color-sel); outline-offset: 1px; }
+  h1, h2, h3 { font-weight: 600; font-stretch: 108%; }
+  ::selection { background: color-mix(in srgb, var(--color-sel) 35%, transparent); }
+  * { scrollbar-width: thin; scrollbar-color: var(--color-line2) transparent; }
+  input[type="date"]::-webkit-calendar-picker-indicator { opacity: 0.6; }
+}
+
+/* Figures: semi-condensed with equal-width digits, so columns line up and changes don't jitter. */
+@utility num { font-variant-numeric: tabular-nums lining-nums; font-stretch: 88%; }
+
+@media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition: none !important; } }
+
+.cm-editor { height: 100%; font-size: 13px; background: transparent; }
+.cm-editor.cm-focused { outline: none; }
+.cm-scroller { font-family: var(--font-mono) !important; line-height: 1.7 !important; }
+
+/* Touch screens: 16px fields stop iOS from zooming the page when one is tapped. */
+@media (pointer: coarse) {
+  input:not([type="checkbox"]), textarea { font-size: 16px !important; }
+  .cm-editor { font-size: 15px; }
+}
+button, a, [role="slider"] { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+.no-bar { scrollbar-width: none; }
+@keyframes sheet { from { transform: translateY(100%); } }

@@ -1,0 +1,32 @@
+{
+  "name": "trading-pro",
+  "private": true,
+  "version": "2.0.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "concurrently -k -n engine,web -c blue,magenta \"npm run dev -w @tp/engine\" \"npm run dev -w @tp/web\"",
+    "build": "npm run build -w @tp/web",
+    "start": "concurrently --restart-tries -1 --restart-after 2000 -n engine,web -c blue,magenta \"npm run start -w @tp/engine\" \"npm run start -w @tp/web\"",
+    "build:static": "npm run build:static -w @tp/web",
+    "test": "vitest run",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "check": "npm run typecheck && npm test && npm run build",
+    "e2e": "playwright test"
+  },
+  "dependencies": {
+    "concurrently": "^9.0.0"
+  },
+  "devDependencies": {
+    "typescript": "~5.9.3",
+    "vitest": "^5.1.2",
+    "@playwright/test": "^1.50.0",
+    "tsx": "^4.23.0"
+  }
+}

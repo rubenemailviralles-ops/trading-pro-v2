@@ -1,0 +1,10 @@
+**/node_modules
+**/.next
+**/.next-static
+.git
+.env
+.env.*
+!.env.example
+data
+test-results
+playwright-report

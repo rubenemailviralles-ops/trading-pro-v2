@@ -1,0 +1,36 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test } from "vitest";
+import { compile } from "@tp/core";
+import { translateWithAi } from "../src/ai";
+import { Db } from "../src/db";
+import type { Fetch } from "../src/http";
+import { Notifier, channelInput } from "../src/notify/notifier";
+import { Vault } from "../src/vault/vault";
+
+const reply = (text: string) => new Response(JSON.stringify({ content: [{ type: "text", text }] }));
+test("Claude's script is compiled, and compiler errors go back for a second try", async () => {
+  const sent: { messages: { content: string }[] }[] = [];
+  const answers = ['{"script":"long when nope > 1\\nstop 1%"}', 'Here you go: {"script":"long when close > ema(20)\\nstop 2 * atr(14)","assumptions":["Stop"],"unread":[]}'];
+  const f: Fetch = async (_u, init) => { sent.push(JSON.parse(String(init!.body))); return reply(answers[sent.length - 1]); };
+  const t = await translateWithAi("buy above the 20 ema", "k", "m", f);
+  expect(t).toMatchObject({ by: "ai", assumptions: ["Stop"] }); expect(compile(t.script).ok).toBe(true);
+  expect(sent[1].messages.at(-1)!.content).toMatch(/"nope" isn't defined/);
+});
+test("three bad answers fall back to the built-in reader and say so", async () => {
+  const t = await translateWithAi("buy when rsi crosses above 30", "k", "m", async () => reply("sorry"));
+  expect(t.by).toBe("rules"); expect(t.assumptions[0]).toMatch(/did not compile/); expect(compile(t.script).ok).toBe(true);
+});
+test("notifications: each channel gets its own format, only for chosen events, and a failure is reported not thrown", async () => {
+  const db = new Db(join(mkdtempSync(join(tmpdir(), "tp-")), "t.db")), calls: { url: string; body: Record<string, unknown> }[] = [];
+  const n = new Notifier(db, new Vault("k".repeat(40)), async (u, i) => { calls.push({ url: String(u), body: JSON.parse(String(i!.body)) }); return String(u).includes("broken") ? new Response("no", { status: 404 }) : new Response("{}"); });
+  const add = (x: object) => n.add(channelInput.parse({ label: "x", kinds: ["closed"], ...x }));
+  add({ type: "webhook", url: "https://discord.com/api/webhooks/1/a" }); add({ type: "webhook", url: "https://hooks.slack.com/services/a" }); add({ type: "webhook", url: "https://example.com/h" }); add({ type: "telegram", botToken: "123:abc", chatId: "9" }); add({ type: "webhook", label: "Broken one", url: "https://broken.example/h" });
+  n.emit({ kind: "opened", title: "in", body: "b", deploymentId: "d", r: null }); expect(calls).toHaveLength(0);
+  n.emit({ kind: "closed", title: "Bot: won +2.00R", body: "Target", deploymentId: "d", r: 2 }); await new Promise((r) => setTimeout(r, 50));
+  const at = (s: string) => calls.find((c) => c.url.includes(s))!.body;
+  expect(at("discord")).toMatchObject({ content: "Bot: won +2.00R\nTarget" }); expect(at("slack")).toEqual({ text: "Bot: won +2.00R\nTarget" }); expect(at("example.com")).toMatchObject({ event: "closed", r: 2 }); expect(at("telegram")).toMatchObject({ chat_id: "9" });
+  expect(db.events()[0].title).toBe("Notification to Broken one failed");
+  expect(channelInput.safeParse({ type: "webhook", label: "x", kinds: ["closed"], url: "http://plain.example" }).success).toBe(false);
+});

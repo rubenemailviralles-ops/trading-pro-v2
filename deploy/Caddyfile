@@ -1,0 +1,11 @@
+# Gets and renews the https certificate by itself. Only TradingView alerts reach the engine directly.
+{$DOMAIN} {
+	handle /hooks/* {
+		reverse_proxy app:4100
+	}
+	handle {
+		reverse_proxy app:3000 {
+			flush_interval -1
+		}
+	}
+}

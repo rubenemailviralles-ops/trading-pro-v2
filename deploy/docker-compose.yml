@@ -1,0 +1,21 @@
+name: trading-pro
+services:
+  app:
+    image: ghcr.io/rubenemailviralles-ops/trading-pro-v2:latest
+    build: ..
+    restart: always
+    env_file: .env
+    environment:
+      PUBLIC_WEBHOOK_URL: https://${DOMAIN}
+    volumes: ["data:/data"]
+    # Time to finish an order that is on its way before stopping.
+    stop_grace_period: 30s
+    logging: { driver: json-file, options: { max-size: 10m, max-file: "3" } }
+  caddy:
+    image: caddy:2
+    restart: always
+    ports: ["80:80", "443:443"]
+    environment: { DOMAIN: "${DOMAIN}" }
+    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro", "caddy:/data"]
+    depends_on: [app]
+volumes: { data: {}, caddy: {} }

@@ -1,0 +1,31 @@
+/** Enough of Binance USD-M futures to trade against. It rejects bad signatures, as the real one does. */
+import { createHmac } from "node:crypto";
+import { createServer } from "node:http";
+import { DEMO_SYMBOLS, DemoMarket, type Timeframe } from "@tp/core";
+
+const SECRET = "e2e-secret", KEY = "e2e-key-1234", market = new DemoMarket(DEMO_SYMBOLS["SIM-BTCUSD"]);
+let position = 0, algoId = 100;
+const algos = new Map<string, Record<string, string>>(), orders: Record<string, string>[] = [];
+const last = () => { const n = Date.now(); return market.bars("1m", n - 180_000, n).at(-1)!.c; };
+
+createServer((req, res) => {
+  const url = new URL(req.url!, "http://x"), q = Object.fromEntries(url.searchParams), p = url.pathname, send = (b: unknown, status = 200) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(b)); };
+  if (p === "/health") return send({});
+  if (p === "/state") return send({ position, algos: [...algos.values()], orders });
+  if (p === "/fapi/v1/klines") { const b = market.bars(q.interval as Timeframe, Number(q.startTime), Math.min(Number(q.endTime) + 1, Date.now())).filter((x) => x.t >= Number(q.startTime)).slice(0, Number(q.limit)); return send(b.map((x) => [x.t, ...[x.o, x.h, x.l, x.c, x.v].map(String)])); }
+  if (p === "/fapi/v1/exchangeInfo") return send({ symbols: [{ symbol: "BTCUSDT", filters: [{ filterType: "PRICE_FILTER", tickSize: "0.10" }, { filterType: "LOT_SIZE", stepSize: "0.001", minQty: "0.001" }, { filterType: "MIN_NOTIONAL", notional: "100" }] }] });
+  // Everything below is private.
+  const raw = req.url!.split("?")[1] ?? "", cut = raw.lastIndexOf("&signature=");
+  if (req.headers["x-mbx-apikey"] !== KEY || createHmac("sha256", SECRET).update(raw.slice(0, cut)).digest("hex") !== raw.slice(cut + 11)) return send({ code: -2014, msg: "API-key format invalid." }, 401);
+  switch (`${req.method} ${p}`) {
+    case "GET /fapi/v3/account": return send({ totalMarginBalance: "25000" });
+    case "GET /fapi/v1/positionSide/dual": return send({ dualSidePosition: false });
+    case "GET /fapi/v3/positionRisk": return send(position ? [{ positionAmt: String(position) }] : []);
+    case "POST /fapi/v1/order": { const qty = Number(q.quantity) * (q.side === "BUY" ? 1 : -1); position = Math.round((position + qty) * 1000) / 1000; orders.push(q); return send({ avgPrice: String(last()), executedQty: q.quantity, status: "FILLED" }); }
+    case "POST /fapi/v1/algoOrder": { const id = String(++algoId); algos.set(id, { ...q, algoId: id }); return send({ algoId: Number(id) }); }
+    case "DELETE /fapi/v1/algoOrder": return algos.delete(q.algoId) ? send({ algoId: Number(q.algoId) }) : send({ code: -2011, msg: "Unknown order sent." }, 400);
+    case "GET /fapi/v1/algoOrder": return send({ algoId: q.algoId, actualPrice: "0" });
+    case "GET /fapi/v1/userTrades": return send([]);
+    default: return send({ msg: `not faked: ${req.method} ${p}` }, 404);
+  }
+}).listen(4300, "127.0.0.1");
