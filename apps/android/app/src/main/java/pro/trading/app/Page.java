@@ -37,7 +37,9 @@ final class Page {
     final SharedPreferences prefs;
     final Handler main = new Handler(Looper.getMainLooper());
     private final MutableContextWrapper wrap;
-    private LiveView web;
+    private WebView web;
+    private final OffScreen offScreen = new OffScreen();
+    private boolean away;
     private volatile MainActivity screen;
     private volatile boolean trusted = true;
     private boolean failed, warned;
@@ -53,13 +55,15 @@ final class Page {
         prefs = c.getSharedPreferences("shell", Context.MODE_PRIVATE);
         count = prefs.getInt("count", 0); text = "Starting";
         build();
+        // Started by the phone rather than by a person, after a restart for example.
+        if (count > 0) main.post(() -> { if (screen == null) settle(); });
         main.postDelayed(this::pulse, PULSE);
     }
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     private void build() {
         if (BuildConfig.DEBUG) WebView.setWebContentsDebuggingEnabled(true);
-        web = new LiveView(wrap);
+        web = new WebView(wrap);
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true); s.setMediaPlaybackRequiresUserGesture(true);
         s.setAllowFileAccess(false); s.setAllowContentAccess(false); s.setSupportMultipleWindows(false);
@@ -77,9 +81,10 @@ final class Page {
     }
     private void load() { failed = false; loadedAt = beatAt = SystemClock.elapsedRealtime(); web.loadUrl(BuildConfig.SITE); }
     private void rebuild() {
+        if (away) { away = false; offScreen.release(); }
         WebView old = web; if (old.getParent() != null) ((ViewGroup) old.getParent()).removeView(old);
         build(); old.destroy();
-        if (screen != null) show(screen);
+        if (screen != null) show(screen); else settle();
     }
 
     // ---------- The screen
@@ -88,8 +93,7 @@ final class Page {
         // The site updates by itself. A copy that has been open for half a day, unseen, is replaced on the way in.
         if (screen == null && hiddenAt > 0 && now - hiddenAt > 30 * 60_000 && now - loadedAt > 12 * 3_600_000) web.reload();
         screen = a; wrap.setBaseContext(a);
-        if (web.getParent() != null) ((ViewGroup) web.getParent()).removeView(web);
-        web.keep(false);
+        settle();
         a.frame.addView(web, 0, new ViewGroup.LayoutParams(-1, -1));
         web.onResume(); a.offline(failed);
     }
@@ -97,8 +101,15 @@ final class Page {
         if (screen != a) return;
         screen = null; hiddenAt = SystemClock.elapsedRealtime();
         a.frame.removeView(web); wrap.setBaseContext(app);
-        web.keep(count > 0);
-        if (count == 0) web.onPause();
+        settle();
+    }
+    /** Off screen, the page works on while strategies run and rests when none do. */
+    private void settle() {
+        boolean need = screen == null && count > 0;
+        if (need && !away) { away = true; web.onResume(); offScreen.hold(app, web); }
+        else if (!need && away) { away = false; offScreen.release(); }
+        if (screen == null && count == 0) web.onPause();
+        if (screen != null && web.getParent() != null) ((ViewGroup) web.getParent()).removeView(web);
     }
     Activity screen() { return screen; }
     boolean back() { if (!web.canGoBack()) return false; web.goBack(); return true; }
@@ -115,8 +126,8 @@ final class Page {
     void running(int n, String t) {
         count = Math.max(0, n); text = t;
         prefs.edit().putInt("count", count).apply();
-        if (screen == null) web.keep(count > 0);
-        if (count > 0) { web.onResume(); TradingService.start(app); later(app); } else TradingService.stop(app);
+        if (screen == null) settle();
+        if (count > 0) { TradingService.start(app); later(app); } else TradingService.stop(app);
     }
     void beat() { beatAt = SystemClock.elapsedRealtime(); if (warned) { warned = false; Alerts.clear(app, Alerts.STUCK); } }
     void js(String code) { web.evaluateJavascript(code, null); }
@@ -149,16 +160,6 @@ final class Page {
             failed = true; if (screen != null) screen.offline(true);
             main.postDelayed(() -> { if (failed) load(); }, RETRY);
         }
-    }
-    /**
-     * Android's browser engine freezes a page five minutes after it was last seen, which would stop trading in silence.
-     * While strategies run off screen, the page is told it is still in view.
-     */
-    private static final class LiveView extends WebView {
-        private boolean keep;
-        LiveView(Context c) { super(c); }
-        void keep(boolean on) { keep = on; if (on) super.onWindowVisibilityChanged(VISIBLE); }
-        @Override protected void onWindowVisibilityChanged(int v) { super.onWindowVisibilityChanged(keep ? VISIBLE : v); }
     }
     private static boolean ours(Uri u) { Uri s = Uri.parse(BuildConfig.SITE); return s.getScheme().equals(u.getScheme()) && s.getAuthority().equals(u.getAuthority()) && u.getPath() != null && u.getPath().startsWith(s.getPath()) && !u.getPath().contains(".."); }
 }

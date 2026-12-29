@@ -4,19 +4,34 @@ Write a trading strategy in plain words, watch it trade through history bar by b
 
 **Open the app: https://rubenemailviralles-ops.github.io/trading-pro-v2/**
 
-It works straight away in the browser, and there are three ways to trade with it:
+**Android app: [download Trading-Pro.apk](https://github.com/rubenemailviralles-ops/trading-pro-v2/releases/latest/download/Trading-Pro.apk)**. It keeps trading with the phone locked.
+
+It works straight away in the browser, and there are four ways to trade with it:
 
 | | Trades while the app is closed? | Needs |
 |---|---|---|
-| **From the app itself** (OANDA, cTrader) | No, only while it is open on your screen | A broker account |
+| **The Android app** (Bybit, OANDA, Binance, Alpaca, cTrader) | Yes, while the phone is on and has internet | An Android phone and a broker account |
+| **In the browser** (OANDA, cTrader) | No, only while it is open on your screen | A broker account |
 | **The cTrader robot** | Yes, in cTrader's own free cloud | A cTrader account |
 | **Your own server** (every broker) | Yes | A small Linux server |
 
-> **Before you trade real money.** The OANDA, Alpaca, Binance and cTrader connections follow each broker's published API and are tested against simulated servers, not real accounts. Run each one on a practice account first and compare every order with the broker's own screen. Nothing here is financial advice.
+> **Before you trade real money.** The Bybit, OANDA, Alpaca, Binance and cTrader connections follow each broker's published API and are tested against simulated servers, not real accounts. Run each one on a practice account first and compare every order with the broker's own screen. Nothing here is financial advice.
 
 ## Trade from your phone, without a server
 
-**From the app.** Open **Connections**, choose a PIN and connect OANDA or cTrader. Your broker keys are encrypted on that device with a key made from the PIN, and are only readable while the app is unlocked. A strategy then trades for as long as the app is on the screen; it keeps the screen awake. Phones pause apps that are locked or in the background, so nothing new happens then. The stop of every open trade rests at the broker, and the app picks the trade up again when you come back and enter the PIN. Real money stays off until you switch it on there. Anyone who gets both the phone and the PIN can trade, so use a long PIN and keep the phone locked.
+**The Android app.** Download the APK above and open it; Android asks once to allow installs from your browser. Under **Connections**, allow it to run without battery limits, allow notifications, choose a PIN and connect your broker. A strategy you start then keeps running with the screen off or the app closed, behind a permanent notification that shows the open trade. If Android closes the app or the phone restarts, it starts again by itself and picks the trade up.
+
+- It needs the phone on and online. Without internet nothing new happens, but every open trade's stop rests at the broker. A server is still more dependable than a phone.
+- Keeping the phone awake uses battery. Leave it on a charger when you can.
+- Some makers close apps on their own whatever the settings say. The app links to what to switch off on yours.
+- So that it can carry on after a restart, the phone keeps the key that opens your broker keys in Android's own key store until you tap **Lock now**. Anyone who can unlock the phone can open the app, so use a screen lock.
+- It shows the same site as the browser, so the app updates itself. The APK only needs replacing when the shell changes.
+
+Its source is in `apps/android`. A test on an Android emulator connects a pretend Bybit, locks the phone, forces deep sleep for ten minutes, kills the app and restarts the phone, and checks that trading goes on each time. It has not been run on every make of phone.
+
+iPhones don't let any app do this. Use the cTrader robot or a server there.
+
+**In the browser.** Open **Connections**, choose a PIN and connect OANDA or cTrader. Your broker keys are encrypted on that device with a key made from the PIN, and are only readable while the app is unlocked. A strategy then trades for as long as the app is on the screen; it keeps the screen awake. Phones pause apps that are locked or in the background, so nothing new happens then. The stop of every open trade rests at the broker, and the app picks the trade up again when you come back and enter the PIN. Real money stays off until you switch it on there. Anyone who gets both the phone and the PIN can trade, so use a long PIN and keep the phone locked.
 
 For cTrader you need an application of your own from [openapi.ctrader.com](https://openapi.ctrader.com) and a refresh token from its Playground, because cTrader doesn't let a website without a server finish its normal sign-in.
 
@@ -210,6 +225,7 @@ TradingView has no public market data API. Its data comes in through CSV exports
 Open **Connections**. Each key is checked with the broker before it is stored.
 
 - **OANDA**: Manage API Access, generate a token. You also need the account ID, such as `101-004-1234567-001`.
+- **Bybit**: switch to Demo Trading (or your real account), open API and create a system-generated key with read and write access to contract orders and positions, withdrawals off. The two accounts have separate keys. It trades USDT perpetuals on a Unified Trading Account in one-way mode, using the leverage set at Bybit. Keys with no fixed IP address expire; the app says when. Keys that can withdraw are refused.
 - **Alpaca**: switch the dashboard to paper or live, then generate a key pair.
 - **Binance futures**: create a key with futures trading on and withdrawals off, limited to your IP address. The account must be in one-way mode. For practice, use the futures demo site.
 
@@ -217,7 +233,7 @@ Open **Connections**. Each key is checked with the broker before it is stored.
 
 cTrader entries leave with a stop attached at the planned distance, which is set to the exact price as soon as the order fills. If that is refused, the trade is closed.
 
-With OANDA and Alpaca, the stop goes in together with the entry. On Binance it follows immediately after, and if it is refused the entry is closed. Either way the stop rests at the broker, so it holds even if this machine is off. Moving a trailing stop needs the engine running.
+With Bybit, OANDA and Alpaca, the stop goes in together with the entry. On Binance it follows immediately after, and if it is refused the entry is closed. Either way the stop rests at the broker, so it holds even if this machine is off. Moving a trailing stop needs the engine running.
 
 Use one account per symbol. The app refuses to trade a symbol the account already holds.
 
@@ -264,6 +280,7 @@ packages/core      Pure TypeScript, no I/O. Runs in the browser and in Node.
   translate/       Built-in phrase reader
 apps/engine        Always-on service. The only process that sees keys.
   vault/ data/ brokers/ live/ notify/
+apps/android       Android app that runs the web app with the phone locked.
 apps/web           Next.js. Backtests run in web workers.
 e2e/               Browser tests against a fake exchange
 ```
