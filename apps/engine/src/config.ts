@@ -40,6 +40,8 @@ export const config = {
     binanceLive: env.BINANCE_LIVE_URL ?? "https://fapi.binance.com",
     bitstamp: env.BITSTAMP_URL ?? "https://www.bitstamp.net",
     binanceTest: env.BINANCE_TEST_URL ?? "https://demo-fapi.binance.com",
+    bybitLive: env.BYBIT_LIVE_URL ?? "https://api.bybit.com",
+    bybitDemo: env.BYBIT_DEMO_URL ?? "https://api-demo.bybit.com",
     alpacaFeed: env.ALPACA_FEED ?? "iex",
   },
 };

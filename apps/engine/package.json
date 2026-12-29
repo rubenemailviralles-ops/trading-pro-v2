@@ -1,6 +1,6 @@
 {
   "name": "@tp/engine", "version": "2.0.0", "private": true, "type": "module",
-  "exports": { "./runner": "./src/live/runner.ts", "./types": "./src/db.ts", "./group": "./src/live/group.ts", "./guard": "./src/live/guard.ts", "./broker": "./src/brokers/broker.ts", "./oanda": "./src/brokers/oanda.ts", "./oanda-prices": "./src/data/oanda-prices.ts", "./ctrader": "./src/brokers/ctrader-link.ts", "./account-trades": "./src/live/account-trades.ts", "./symbols": "./src/data/symbols.ts", "./http": "./src/http.ts" },
+  "exports": { "./runner": "./src/live/runner.ts", "./types": "./src/db.ts", "./group": "./src/live/group.ts", "./guard": "./src/live/guard.ts", "./broker": "./src/brokers/broker.ts", "./oanda": "./src/brokers/oanda.ts", "./alpaca": "./src/brokers/alpaca.ts", "./binance": "./src/brokers/binance.ts", "./bybit": "./src/brokers/bybit.ts", "./alpaca-prices": "./src/data/alpaca-prices.ts", "./bybit-prices": "./src/data/bybit-prices.ts", "./oanda-prices": "./src/data/oanda-prices.ts", "./ctrader": "./src/brokers/ctrader-link.ts", "./account-trades": "./src/live/account-trades.ts", "./symbols": "./src/data/symbols.ts", "./http": "./src/http.ts" },
   "scripts": {
     "dev": "tsx watch --clear-screen=false --disable-warning=ExperimentalWarning src/main.ts",
     "start": "tsx --disable-warning=ExperimentalWarning src/main.ts",

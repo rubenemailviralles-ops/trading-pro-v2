@@ -1,13 +1,19 @@
 /**
  * The engine for the browser edition. It answers the same requests as apps/engine and runs the same
  * live Runner, but stores everything in this browser. Trades are paper unless the person connects a broker
- * here, which needs a PIN (see keys.ts), and strategies only run while the app is open on the screen.
+ * here, which needs a PIN (see keys.ts). In a browser, strategies only run while the app is open on the screen.
+ * The Android app keeps this page running with the phone locked and calls __tpPulse to keep it on time.
  */
-import { PUBLISHERS, headline, parseRss, mergeHeadlines, type Headline, type HeadlineList, BINANCE_MARKETS, BINANCE_NOTE, BITSTAMP_MARKETS, BITSTAMP_NOTE, DEMO_SYMBOLS, realTrades, compile, tfToMs, translate, type Bar, type BitstampRow, type Costs, type Timeframe } from "@tp/core";
+import { PUBLISHERS, headline, parseRss, mergeHeadlines, type Headline, type HeadlineList, BINANCE_MARKETS, BINANCE_NOTE, BITSTAMP_MARKETS, BITSTAMP_NOTE, BYBIT_MARKETS, BYBIT_NOTE, DEMO_SYMBOLS, realTrades, compile, tfToMs, translate, type Bar, type BitstampRow, type Costs, type Timeframe } from "@tp/core";
 import { groupView } from "@tp/engine/group";
 import { Guards, guardKey, guardView, type GuardInput, type GuardRow } from "@tp/engine/guard";
 import { accountTrades, closeAccountTrade } from "@tp/engine/account-trades";
+import { AlpacaBroker } from "@tp/engine/alpaca";
+import { alpacaBars } from "@tp/engine/alpaca-prices";
+import { BinanceBroker } from "@tp/engine/binance";
 import type { Broker } from "@tp/engine/broker";
+import { BybitBroker } from "@tp/engine/bybit";
+import { bybitBars } from "@tp/engine/bybit-prices";
 import { CtraderHub } from "@tp/engine/ctrader";
 import { AppError } from "@tp/engine/http";
 import { OandaBroker } from "@tp/engine/oanda";
@@ -15,6 +21,7 @@ import { oandaBars } from "@tp/engine/oanda-prices";
 import { SYMBOLS } from "@tp/engine/symbols";
 import { Runner, type Snapshot } from "@tp/engine/runner";
 import { barStore } from "../idb";
+import { brokerFetch, native } from "../native";
 import { PhoneKeys, type PhoneConnection } from "./keys";
 import type { DeploymentRow, EventRow, LiveTrade, StrategyRow, VersionRow } from "@tp/engine/types";
 
@@ -49,30 +56,44 @@ const notify = {
     const old = db.events(), row: EventRow = { ...e, at: e.at ?? Date.now(), id: (old[0]?.id ?? 0) + 1, read: false };
     write("events", [row, ...old].slice(0, 300));
     listeners.forEach((l) => l.event(row));
+    if (row.kind !== "info" && row.kind !== "stop") native?.alert(row.title, row.body, row.kind === "error");
     return row;
   },
 };
 
 // ---------- Brokers
+const DAY = 86_400_000;
 const keys = new PhoneKeys();
 const hub = new CtraderHub(
   { app: () => { const a = keys.app(); if (!a) throw new HttpError("Enter your cTrader application's client ID and secret first"); return a; }, grant: (id) => keys.grant(id), saveGrant: (id, g) => keys.saveGrant(id, g) },
-  { demo: "wss://demo.ctraderapi.com:5036", live: "wss://live.ctraderapi.com:5036", token: "https://openapi.ctrader.com/apps/token" });
+  { demo: "wss://demo.ctraderapi.com:5036", live: "wss://live.ctraderapi.com:5036", token: "https://openapi.ctrader.com/apps/token" }, brokerFetch);
 const ctrader = (c: Extract<PhoneConnection, { provider: "ctrader" }>) => hub.account({ env: c.env, accountId: Number(c.accountId), grantId: c.grantId });
-const makeBroker = (c: PhoneConnection): Broker => (c.provider === "ctrader" ? ctrader(c) : new OandaBroker(c));
+function makeBroker(c: PhoneConnection): Broker {
+  switch (c.provider) {
+    case "ctrader": return ctrader(c);
+    case "oanda": return new OandaBroker(c, brokerFetch);
+    case "bybit": return new BybitBroker(c, brokerFetch);
+    case "binance": return new BinanceBroker(c, brokerFetch);
+    case "alpaca": return new AlpacaBroker(c, brokerFetch);
+  }
+}
 const allowLive = () => read("allowLive", false);
 const busyOn = (id: string) => db.deployments().find((d) => d.connectionId === id && d.status !== "stopped");
-/** History from a connected broker, kept on this device in 60-day pieces once finished. */
-async function brokerBars(c: PhoneConnection, symbol: string, tf: Timeframe, from: number, to: number): Promise<Float64Array> {
-  const span = 60 * 86_400_000, starts: number[] = [], parts: Float64Array[] = [];
+/** Prices from the account a strategy trades on, or null when they are public. */
+function ownBars(c: PhoneConnection, symbol: string, tf: Timeframe, from: number, to: number): Promise<Bar[]> | null {
+  return c.provider === "ctrader" ? ctrader(c).bars(symbol, tf, from, to) : c.provider === "oanda" ? oandaBars(c, symbol, tf, from, to, brokerFetch) : c.provider === "alpaca" ? alpacaBars(c, symbol, tf, from, to, brokerFetch) : null;
+}
+/** Kept on this device in fixed pieces, because a finished stretch of history never changes. */
+async function keptBars(name: string, get: (from: number, to: number) => Promise<Bar[]>, span: number, from: number, to: number): Promise<Float64Array> {
+  const starts: number[] = [], parts: Float64Array[] = [];
   for (let t = Math.floor(from / span) * span; t < to; t += span) starts.push(t);
   let next = 0;
   await Promise.all(Array.from({ length: 3 }, async () => {
     while (next < starts.length) {
-      const k = next++, start = starts[k], end = start + span, settled = end < Date.now() - 3_600_000, key = `${c.provider}|${c.accountId}|${symbol}|${tf}|${start}`;
+      const k = next++, start = starts[k], end = start + span, settled = end < Date.now() - 3_600_000, key = `${name}|${start}`;
       const saved = settled ? await barStore.get(key).catch(() => undefined) : undefined;
       if (saved) { parts[k] = saved; continue; }
-      const rows = c.provider === "ctrader" ? await ctrader(c).bars(symbol, tf, start, Math.min(end, Date.now() + 1)) : await oandaBars(c, symbol, tf, start, Math.min(end, Date.now() + 1)), a = new Float64Array(rows.length * 6);
+      const rows = await get(start, Math.min(end, Date.now() + 1)), a = new Float64Array(rows.length * 6);
       rows.forEach((b, i) => a.set([b.t, b.o, b.h, b.l, b.c, b.v], i * 6)); parts[k] = a;
       if (settled) void barStore.put(key, a).catch(() => {});
     }
@@ -104,7 +125,7 @@ async function binance(symbol: string, tf: Timeframe, from: number, to: number):
     while (next < starts.length) {
       const k = next++, q = new URLSearchParams({ symbol, interval: tf, startTime: String(starts[k]), endTime: String(Math.min(to, starts[k] + page) - 1), limit: "1500" });
       let r: Response;
-      try { r = await fetch(`https://fapi.binance.com/fapi/v1/klines?${q}`, { signal: AbortSignal.timeout(20_000) }); }
+      try { r = await brokerFetch(`https://fapi.binance.com/fapi/v1/klines?${q}`, { signal: AbortSignal.timeout(20_000) }); }
       catch { throw new HttpError("Binance can't be reached from this browser. It may be blocked in your region or by an extension", 502); }
       if (!r.ok) throw new HttpError(`Binance: ${((await r.json().catch(() => ({}))) as { msg?: string }).msg ?? `request refused (${r.status})`}`, 502);
       parts[k] = (await r.json()) as Kline[];
@@ -128,7 +149,7 @@ async function bitstamp(symbol: string, tf: Timeframe, from: number, to: number)
       const q = new URLSearchParams({ step: String(ms / 1000), limit: "1000", start: String(Math.ceil((live ? Math.max(from, start) : start) / 1000)), end: String(Math.floor((Math.min(end, Date.now()) - 1) / 1000)) });
       let r: Response | null = null;
       for (let go = 1; ; go++) {
-        try { r = await fetch(`https://www.bitstamp.net/api/v2/ohlc/${encodeURIComponent(symbol.toLowerCase())}/?${q}`, { signal: AbortSignal.timeout(20_000) }); if (r.ok || (r.status < 500 && r.status !== 429)) break; } catch { r = null; }
+        try { r = await brokerFetch(`https://www.bitstamp.net/api/v2/ohlc/${encodeURIComponent(symbol.toLowerCase())}/?${q}`, { signal: AbortSignal.timeout(20_000) }); if (r.ok || (r.status < 500 && r.status !== 429)) break; } catch { r = null; }
         if (go >= 4) break;
         await new Promise((ok) => setTimeout(ok, 500 * 2 ** go));
       }
@@ -146,14 +167,20 @@ async function bitstamp(symbol: string, tf: Timeframe, from: number, to: number)
   for (let i = 0; i < n; i++) for (let c = 0; c < 6; c++) out[c * n + i] = parts[rows[i * 2]][rows[i * 2 + 1] + c];
   return out;
 }
-function columns(source: string, symbol: string, tf: Timeframe, from: number, to: number): Promise<Float64Array> {
+const asColumns = (rows: Bar[]) => { const n = rows.length, a = new Float64Array(n * 6); rows.forEach((b, i) => [b.t, b.o, b.h, b.l, b.c, b.v].forEach((x, k) => (a[k * n + i] = x))); return a; };
+async function columns(source: string, symbol: string, tf: Timeframe, from: number, to: number): Promise<Float64Array> {
   if (source === "demo") return demo(symbol, tf, from, Math.min(to, Date.now()));
   if (source === "binance") return binance(symbol.toUpperCase(), tf, from, to);
   if (source === "bitstamp") return bitstamp(symbol.toUpperCase(), tf, from, to);
-  if (source === "oanda" || source === "ctrader") {
+  if (source === "bybit") {
+    const id = symbol.toUpperCase(), ms = tfToMs(tf), get = (a: number, b: number) => bybitBars(id, tf, a, b, brokerFetch).catch((e: Error) => { throw native ? e : new HttpError(`${e.message}. If it keeps failing, this browser can't use Bybit directly. The Android app can`, 502); });
+    // A running strategy asks for a few bars every few seconds, so it skips the pieces kept for backtests.
+    return to - from < 1000 * ms ? asColumns(await get(from, to)) : keptBars(`bybit|${id}|${tf}`, get, Math.max(1000 * ms, 5 * DAY), from, to);
+  }
+  if (source === "oanda" || source === "ctrader" || source === "alpaca") {
     const c = keys.first(source);
-    if (!c) throw new HttpError(keys.list().some((x) => x.provider === source) ? "Enter your PIN to load prices from your broker" : `Connect ${source === "oanda" ? "OANDA" : "cTrader"} under Connections first`);
-    return brokerBars(c, symbol, tf, from, to);
+    if (!c) throw new HttpError(keys.list().some((x) => x.provider === source) ? "Enter your PIN to load prices from your broker" : `Connect ${SYMBOLS[source].label} under Connections first`);
+    return keptBars(`${c.provider}|${"accountId" in c ? c.accountId : c.keyId.slice(-6)}|${symbol}|${tf}`, (a, b) => ownBars(c, symbol, tf, a, b)!, 60 * DAY, from, to);
   }
   throw new HttpError("That data source needs the server version");
 }
@@ -173,7 +200,6 @@ async function history(source: string, symbol: string, tf: Timeframe, from: numb
 }
 
 // ---------- Headlines. Publishers don't let other sites read their feeds from a browser, so this uses a public service that gathers them.
-const DAY = 86_400_000;
 async function headlines(): Promise<HeadlineList> {
   const now = Date.now(), old = read<HeadlineList | null>("headlines", null);
   if (old && now - old.at < 120_000) return old;
@@ -204,9 +230,12 @@ function guarded(): Guards {
 function lead(): void {
   if (asked) return;
   asked = true;
-  const start = () => { leader = true; guards = new Guards(db, (kind, title, body) => void notify.emit({ kind, title, body, deploymentId: null, r: null }), async (id) => makeBroker(keys.get(id)).account(), (id) => runners.get(id)?.exposure() ?? null); for (const d of db.deployments()) if (d.status !== "stopped") launch(d); };
-  if (!navigator.locks) { start(); return; }
-  void navigator.locks.request("trading-pro-engine", () => { start(); return new Promise<never>(() => {}); });
+  const start = async () => { await keys.resume(); leader = true; guards = new Guards(db, (kind, title, body) => void notify.emit({ kind, title, body, deploymentId: null, r: null }), async (id) => makeBroker(keys.get(id)).account(), (id) => runners.get(id)?.exposure() ?? null); for (const d of db.deployments()) if (d.status !== "stopped") launch(d);
+    tellPhone();
+    if (native && db.deployments().some((d) => d.connectionId && d.status !== "stopped" && !runners.has(d.id))) native.alert("Enter your PIN", "Your broker strategies are waiting for it in Trading Pro. Stops at your broker stay in place.", true);
+  };
+  if (!navigator.locks) { void start(); return; }
+  void navigator.locks.request("trading-pro-engine", async () => { await start(); return new Promise<never>(() => {}); });
 }
 function launch(d: DeploymentRow): void {
   // A broker account waits for the PIN. Its stops are at the broker meanwhile.
@@ -214,20 +243,38 @@ function launch(d: DeploymentRow): void {
   const conn = d.connectionId ? keys.get(d.connectionId) : null;
   const c = compile(d.script);
   if (!c.ok) return;
-  const r = new Runner(d, c.strategy, { db, notify, broker: conn && makeBroker(conn), group: groupView(db, d), guard: () => guards?.for(d) ?? null, bars: (from, to) => (conn?.provider === "ctrader" ? ctrader(conn).live(d.symbol, d.tf, from, to) : conn?.provider === "oanda" ? oandaBars(conn, d.symbol, d.tf, from, to) : bars(d.source, d.symbol, d.tf, from, to)), onSnapshot: (s) => listeners.forEach((l) => l.snapshot(s)) });
+  const r = new Runner(d, c.strategy, { db, notify, broker: conn && makeBroker(conn), group: groupView(db, d), guard: () => guards?.for(d) ?? null, bars: (from, to) => (conn?.provider === "ctrader" ? ctrader(conn).live(d.symbol, d.tf, from, to) : conn && ownBars(conn, d.symbol, d.tf, from, to) || bars(d.source, d.symbol, d.tf, from, to)), onSnapshot: (s) => listeners.forEach((l) => l.snapshot(s)) });
   runners.set(d.id, r);
-  const ms = tfToMs(d.tf), every = d.source === "demo" ? 1000 : 5000;
-  const loop = async () => { await r.tick(); if (runners.get(d.id) !== r) return; const now = Date.now(); setTimeout(() => void loop(), Math.min(every, (Math.floor(now / ms) + 1) * ms + 400 - now)); };
-  void loop();
+  void look(d.id, r);
 }
+/** When each strategy should next look at its market. The page's timer and the phone's pulse both check it. */
+const next = new Map<string, number>();
+async function look(id: string, r: Runner): Promise<void> {
+  next.set(id, Infinity);
+  await r.tick(); tellPhone();
+  if (runners.get(id) !== r) { if (!runners.has(id)) next.delete(id); return; }
+  const now = Date.now(), ms = tfToMs(r.d.tf), wait = Math.min(r.d.source === "demo" ? 1000 : 5000, (Math.floor(now / ms) + 1) * ms + 400 - now);
+  next.set(id, now + wait); setTimeout(pulse, wait);
+}
+function pulse(): void { const now = Date.now(); for (const [id, r] of runners) if ((next.get(id) ?? 0) <= now) void look(id, r); }
+let told = "";
+/** The permanent notification: how many strategies need the phone awake, and what they hold. */
+function tellPhone(): void {
+  if (!native) return;
+  const on = db.deployments().filter((d) => d.status !== "stopped" && runners.has(d.id)), held = on.flatMap((d) => { const p = runners.get(d.id)!.snapshot().position; return p ? [`${p.side} ${d.symbol} ${p.r >= 0 ? "+" : "−"}${Math.abs(p.r).toFixed(1)}R`] : []; });
+  const text = held.length ? held.slice(0, 3).join(", ") : "Waiting for a signal", key = `${on.length}|${text}`;
+  if (key === told) return;
+  told = key; native.running(on.length, text);
+}
+if (native) window.__tpPulse = () => { if (leader) native!.beat(); pulse(); };
 // Coming back to the app: look at the market at once instead of when the paused timer gets round to it.
-if (typeof document !== "undefined") document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") for (const r of runners.values()) void r.tick(); });
+if (typeof document !== "undefined") document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") for (const [id, r] of runners) if (next.get(id) !== Infinity) void look(id, r); });
 function runner(id: string): Runner {
   const r = runners.get(id);
   if (!r) throw new HttpError(leader ? (keys.state() === "locked" ? "Enter your PIN first" : "That deployment isn't running") : "Paper trading is running in another tab. Use that one, or close it", 409);
   return r;
 }
-async function stop(id: string) { await runner(id).setStatus("stopped"); runners.delete(id); }
+async function stop(id: string) { await runner(id).setStatus("stopped"); runners.delete(id); tellPhone(); }
 const list = () => db.deployments().map((d) => ({ deployment: d, live: runners.get(d.id)?.snapshot() ?? null }));
 
 // ---------- The same requests the server answers
@@ -265,8 +312,9 @@ async function route(method: string, url: string, body: unknown): Promise<unknow
     case "GET sources": return [
       { id: "demo", label: "Simulated markets", needsKey: false, connected: true, note: "Random prices for learning the app. Results say nothing about real markets.", symbols: Object.entries(DEMO_SYMBOLS).map(([i, s]) => ({ id: i, label: s.label })) },
       { id: "bitstamp", label: "Bitstamp, 10+ years", needsKey: false, connected: true, note: BITSTAMP_NOTE, symbols: BITSTAMP_MARKETS },
+      { id: "bybit", label: "Bybit", needsKey: false, connected: true, note: BYBIT_NOTE, symbols: BYBIT_MARKETS },
       { id: "binance", label: "Binance futures", needsKey: false, connected: true, note: BINANCE_NOTE, symbols: BINANCE_MARKETS },
-      ...(await Promise.all((["oanda", "ctrader"] as const).map(async (i) => {
+      ...(await Promise.all((["oanda", "ctrader", ...(native ? ["alpaca" as const] : [])] as const).map(async (i) => {
         const c = keys.first(i), theirs = c?.provider === "ctrader" ? await Promise.race([ctrader(c).symbols().catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), 6000))]) : null;
         return { id: i, ...SYMBOLS[i], connected: !!c, locked: !c && keys.list().some((x) => x.provider === i), ...(theirs?.length && { symbols: theirs.slice(0, 40), more: theirs.slice(40) }) };
       }))),
@@ -287,9 +335,12 @@ async function route(method: string, url: string, body: unknown): Promise<unknow
         const a = (await hub.accounts(await hub.token(b.grantId))).find((x) => String(x.accountId) === b.accountId);
         if (!a) throw new HttpError("That cTrader account is not part of this sign-in");
         c = { id: crypto.randomUUID(), provider: "ctrader", env: a.env, label, accountId: b.accountId, grantId: b.grantId, login: a.login };
-      } else throw new HttpError("That broker needs a server. From this app you can connect OANDA and cTrader", 403);
-      const account = await makeBroker(c).account();
-      return { connection: await keys.add(c), account };
+      } else if (native && (b.provider === "bybit" || b.provider === "binance" || b.provider === "alpaca")) {
+        if (!b.keyId?.trim() || !b.secret?.trim()) throw new HttpError("Enter the API key and the secret");
+        c = { id: crypto.randomUUID(), provider: b.provider, env: b.env === "live" ? "live" : "practice", label, keyId: b.keyId.trim(), secret: b.secret.trim() };
+      } else throw new HttpError("This broker refuses calls from a website. Use the Android app or your own server", 403);
+      const broker = makeBroker(c), note = (await broker.checkKey?.())?.note ?? "", account = await broker.account();
+      return { connection: await keys.add(c), account, note };
     }
     case "POST connections/test": return makeBroker(keys.get(id)).account();
     case "DELETE connections": {
@@ -369,6 +420,7 @@ async function route(method: string, url: string, body: unknown): Promise<unknow
       }
       const c = compile(x.script);
       if (!c.ok) throw new HttpError(`Line ${c.errors[0].line}: ${c.errors[0].message}`);
+      if (conn?.provider === "alpaca" && c.strategy.ast.legs.length) throw new HttpError("Alpaca keeps the shares locked under the stop, so \"take\" and \"add\" lines can't run there safely. Remove them, or use another broker");
       const now = Date.now(), d: DeploymentRow = {
         group: x.group ?? null,
         id: crypto.randomUUID(), strategyId: x.strategyId ?? null, name: x.name, script: x.script, mode: "script", hookToken: null, source: x.source, symbol: x.symbol, tf: x.tf, costs: x.costs, connectionId: conn?.id ?? null, env: conn?.env ?? "paper",
@@ -376,7 +428,7 @@ async function route(method: string, url: string, body: unknown): Promise<unknow
       };
       if (x.guard) guarded().set(guardKey(d), x.guard);
       db.saveDeployment(d); launch(d);
-      notify.emit({ kind: "info", title: `${d.name} started`, body: `${d.symbol} ${d.tf}, ${d.env === "live" ? "real money" : d.env === "practice" ? "broker practice account" : "simulated paper fills"}, while the app is open on this screen.`, deploymentId: d.id, r: null });
+      notify.emit({ kind: "info", title: `${d.name} started`, body: `${d.symbol} ${d.tf}, ${d.env === "live" ? "real money" : d.env === "practice" ? "broker practice account" : "simulated paper fills"}${native ? "" : ", while the app is open on this screen"}.`, deploymentId: d.id, r: null });
       return d;
     }
     case "POST deployments/pause": await runner(id).setStatus("paused"); return ok;

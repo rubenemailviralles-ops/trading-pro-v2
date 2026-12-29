@@ -75,6 +75,7 @@ export function makeTrade(
 /** Starting-point trading costs by market. Real costs depend on the broker, so the UI lets users change them. */
 export function defaultCosts(source: string, symbol: string): Costs {
   if (source === "alpaca") return { commissionBps: 0, slippageBps: 1.5 };
+  if (source === "bybit") return { commissionBps: 5.5, slippageBps: 1 };
   if (source === "binance" || /BTC|ETH|SOL|USDT/.test(symbol)) return { commissionBps: 4, slippageBps: 1 };
   if (/XAU|XAG|GOLD/.test(symbol)) return { commissionBps: 0.2, slippageBps: 0.6 };
   if (/NAS|US30|SPX|US500|DE30/.test(symbol)) return { commissionBps: 0, slippageBps: 0.5 };

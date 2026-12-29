@@ -2,10 +2,12 @@
 import { compile, toBotCode, toMql5, toPine } from "@tp/core";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
+import { native } from "@/lib/native";
+import { give } from "./give";
 import { ROBOT } from "@/lib/links";
 import { useWorkspace } from "@/lib/store";
 import { Button, Dialog, Segmented } from "./ui";
-export async function copy(text: string, what: string) { try { await navigator.clipboard.writeText(text); toast(`${what} copied`); } catch { toast.error("The browser blocked copying. Select the text and copy it by hand"); } }
+export async function copy(text: string, what: string) { try { if (native) native.copy(text); else await navigator.clipboard.writeText(text); toast(`${what} copied`); } catch { toast.error("The browser blocked copying. Select the text and copy it by hand"); } }
 
 export function ExportButton({ script, disabled }: { script: string; disabled?: boolean }) {
   const [open, setOpen] = useState(false), [to, setTo] = useState<"pine" | "mt5" | "ctrader">("pine"), tf = useWorkspace((s) => s.market.tf), name = useWorkspace((s) => s.name), symbol = useWorkspace((s) => s.market.symbol);
@@ -16,7 +18,7 @@ export function ExportButton({ script, disabled }: { script: string; disabled?: 
     const ast = { ...c.strategy.ast, name: name.trim() || c.strategy.ast.name };
     try { return { code: to === "pine" ? toPine(ast) : (to === "mt5" ? toMql5 : toBotCode)(ast, tf, c.strategy.warmup(tf)) }; } catch (e) { return { code: "", error: (e as Error).message }; }
   }, [open, script, to, tf, name]);
-  const save = () => { const a = document.createElement("a"), file = `${name.replace(/[^\w -]+/g, "").trim().replace(/\s+/g, "-") || "strategy"}.mq5`; a.href = URL.createObjectURL(new Blob([out.code], { type: "text/plain" })); a.download = file; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); };
+  const save = () => { const file = `${name.replace(/[^\w -]+/g, "").trim().replace(/\s+/g, "-") || "strategy"}.mq5`; void give(file, "text/plain", out.code); };
   return <>
     <Button size="sm" variant="ghost" disabled={disabled} onClick={() => setOpen(true)}>Export</Button>
     <Dialog open={open} onOpenChange={setOpen} wide title="Export this strategy" description="A copy that runs on another platform, with that platform's own prices and fills. Expect close results, not identical ones.">

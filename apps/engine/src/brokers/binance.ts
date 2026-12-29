@@ -1,6 +1,5 @@
-import { createHmac } from "node:crypto";
-import { config } from "../config";
 import { AppError, UncertainError, request, toStep, type Fetch } from "../http";
+import { hmacHex } from "./sign";
 import type { Broker, LegFillResult, LegRequest, OpenFill, OpenRequest, Ref, TradeStatus } from "./broker";
 
 interface Rules { tick: number; step: number; minQty: number; minNotional: number }
@@ -14,13 +13,21 @@ interface Algo { algoId: number | string; actualPrice?: string }
 export class BinanceBroker implements Broker {
   private rules = new Map<string, Rules>();
   private base: string;
-  constructor(private c: { env: "practice" | "live"; keyId: string; secret: string }, private f: Fetch = fetch) {
-    this.base = c.env === "live" ? config.urls.binanceLive : config.urls.binanceTest;
+  constructor(private c: { env: "practice" | "live"; keyId: string; secret: string }, private f: Fetch = fetch, urls = { live: "https://fapi.binance.com", demo: "https://demo-fapi.binance.com" }) {
+    this.base = c.env === "live" ? urls.live : urls.demo;
   }
-  private signed<T>(method: string, path: string, params: Record<string, string> = {}): Promise<T> {
-    const q = new URLSearchParams({ ...params, recvWindow: "5000", timestamp: String(Date.now()) }).toString();
-    const sig = createHmac("sha256", this.c.secret).update(q).digest("hex");
-    return request<T>("Binance", `${this.base}${path}?${q}&signature=${sig}`, { method, headers: { "X-MBX-APIKEY": this.c.keyId } }, this.f);
+  /** Phone clocks drift, and Binance refuses a request stamped more than a second ahead. */
+  private skew = 0;
+  private async signed<T>(method: string, path: string, params: Record<string, string> = {}, again = true): Promise<T> {
+    const q = new URLSearchParams({ ...params, recvWindow: "5000", timestamp: String(Math.round(Date.now() + this.skew)) }).toString();
+    try { return await request<T>("Binance", `${this.base}${path}?${q}&signature=${await hmacHex(this.c.secret, q)}`, { method, headers: { "X-MBX-APIKEY": this.c.keyId } }, this.f); }
+    catch (e) {
+      // Refused before Binance looked at it, so sending it again can't repeat an order.
+      if (Number((e as { code?: number }).code) !== -1021 || !again) throw e;
+      const sent = Date.now(), t = await request<{ serverTime: number }>("Binance", `${this.base}/fapi/v1/time`, {}, this.f);
+      this.skew = t.serverTime - (sent + Date.now()) / 2;
+      return this.signed(method, path, params, false);
+    }
   }
   private async rule(symbol: string): Promise<Rules> {
     let r = this.rules.get(symbol);

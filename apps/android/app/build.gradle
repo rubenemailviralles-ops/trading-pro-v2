@@ -1,0 +1,27 @@
+plugins { id "com.android.application" }
+
+def site = project.findProperty("site") ?: "https://rubenemailviralles-ops.github.io/trading-pro-v2/"
+def keystore = System.getenv("ANDROID_KEYSTORE_FILE")
+
+android {
+    namespace "pro.trading.app"
+    compileSdk 35
+    defaultConfig {
+        applicationId "pro.trading.app"
+        minSdk 26
+        targetSdk 34
+        versionCode((project.findProperty("build") ?: "1") as Integer)
+        versionName "1.0.${project.findProperty("build") ?: "0"}"
+        buildConfigField "String", "SITE", "\"${site}\""
+        buildConfigField "String", "TEST_HOST", "\"\""
+    }
+    buildFeatures { buildConfig true }
+    signingConfigs { release { if (keystore) { storeFile file(keystore); storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD"); keyAlias "trading-pro"; keyPassword System.getenv("ANDROID_KEYSTORE_PASSWORD") } } }
+    buildTypes {
+        // For the emulator test: the site and a pretend exchange run on the test machine.
+        debug { buildConfigField "String", "SITE", "\"http://localhost:4400/trading-pro-v2/\""; buildConfigField "String", "TEST_HOST", "\"http://localhost:4320\"" }
+        release { minifyEnabled false; if (keystore) signingConfig signingConfigs.release }
+    }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    lint { abortOnError true; disable "GradleDependency", "OldTargetApi", "AndroidGradlePluginVersion" }
+}

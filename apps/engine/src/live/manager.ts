@@ -86,7 +86,7 @@ export class Manager {
       if (clash) throw new AppError(`${clash.name} already trades ${x.symbol} on this account. Two strategies on one symbol would close each other's trades`, 409);
     }
     const c = x.mode === "script" ? compile(x.script) : null;
-    if (conn && c?.ok && c.strategy.ast.legs.length && !makeBroker(conn, this.conns.ctrader).leg) throw new AppError("Alpaca keeps the shares locked under the stop, so \"take\" and \"add\" lines can't run there safely. Remove them, or use paper, OANDA, cTrader or Binance");
+    if (conn && c?.ok && c.strategy.ast.legs.length && !makeBroker(conn, this.conns.ctrader).leg) throw new AppError("Alpaca keeps the shares locked under the stop, so \"take\" and \"add\" lines can't run there safely. Remove them, or use paper, OANDA, cTrader, Bybit or Binance");
     const now = Date.now();
     const d: DeploymentRow = {
       group: x.group ?? null,

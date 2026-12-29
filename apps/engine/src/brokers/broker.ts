@@ -34,6 +34,8 @@ export interface Broker {
   /** Looks up a partial or add whose response was lost. null when it never happened. */
   recoverLeg: ((ref: Ref, req: LegRequest) => Promise<LegFillResult | null>) | null;
   close(ref: Ref): Promise<{ price: number }>;
+  /** Run once when a key is added: refuses keys that can do too much or too little. The note is shown to the person. */
+  checkKey?(): Promise<{ note: string }>;
   openTrades?(): Promise<OpenTrade[]>;
   status(ref: Ref): Promise<TradeStatus>;
 }

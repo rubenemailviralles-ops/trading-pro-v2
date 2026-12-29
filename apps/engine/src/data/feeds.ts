@@ -3,6 +3,8 @@ import { realTrades, DEMO_SYMBOLS, DemoMarket, tfToMs, type Bar, type BitstampRo
 import { config } from "../config";
 import type { Connections } from "../connections";
 import { AppError, request, type Fetch } from "../http";
+import { alpacaBars } from "./alpaca-prices";
+import { bybitBars } from "./bybit-prices";
 import { oandaBars } from "./oanda-prices";
 export { SYMBOLS } from "./symbols";
 
@@ -56,25 +58,16 @@ export const oandaFeed = (conn: Connections, f: Fetch = fetch): Feed => ({
   },
 });
 
-const ALPACA_TF: Record<Timeframe, string> = { "1m": "1Min", "5m": "5Min", "15m": "15Min", "30m": "30Min", "1h": "1Hour", "4h": "4Hour", "1d": "1Day" };
 export const alpacaFeed = (conn: Connections, f: Fetch = fetch): Feed => ({
   async bars(symbol, tf, from, to) {
     const c = conn.forData("alpaca");
     if (c?.provider !== "alpaca") throw new AppError("Connect an Alpaca account first. A free paper account works");
-    const out: Bar[] = [];
-    let page = "";
-    do {
-      const q = new URLSearchParams({ timeframe: ALPACA_TF[tf], start: new Date(from).toISOString(), end: new Date(to - 1).toISOString(), limit: "10000", adjustment: "split", feed: config.urls.alpacaFeed });
-      if (page) q.set("page_token", page);
-      const r = await request<{ bars: { t: string; o: number; h: number; l: number; c: number; v: number }[] | null; next_page_token: string | null }>(
-        "Alpaca", `https://data.alpaca.markets/v2/stocks/${encodeURIComponent(symbol)}/bars?${q}`,
-        { headers: { "APCA-API-KEY-ID": c.keyId, "APCA-API-SECRET-KEY": c.secret } }, f);
-      for (const b of r.bars ?? []) out.push({ t: Date.parse(b.t), o: b.o, h: b.h, l: b.l, c: b.c, v: b.v });
-      page = r.next_page_token ?? "";
-    } while (page);
-    return out;
+    return alpacaBars(c, symbol, tf, from, to, f, config.urls.alpacaFeed);
   },
 });
+
+/** Bybit USDT perpetual candles. Public, no key. */
+export const bybitFeed = (f: Fetch = fetch): Feed => ({ bars: (symbol, tf, from, to) => bybitBars(symbol.toUpperCase(), tf, from, to, f, config.urls.bybitLive) });
 
 /** Backtests use the first cTrader account, demo before live. A running strategy uses the prices of the account it trades. */
 export const ctraderFeed = (conns: Connections): Feed => {

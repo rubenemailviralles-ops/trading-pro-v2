@@ -41,7 +41,7 @@ const guardBody = z.object({
 const deployBody = z.object({
   guard: guardBody.optional(),
   strategyId: z.string().max(64).optional(), name: z.string().trim().min(1).max(80), script: z.string().max(20_000).default(""), mode: z.enum(["script", "webhook"]),
-  source: z.enum(["demo", "binance", "bitstamp", "oanda", "alpaca", "ctrader"]), symbol, tf, costs, connectionId: z.string().max(64).nullable(),
+  source: z.enum(["demo", "binance", "bitstamp", "bybit", "oanda", "alpaca", "ctrader"]), symbol, tf, costs, connectionId: z.string().max(64).nullable(),
   riskPct: z.number().positive().max(10), maxDailyLossR: z.number().positive().max(100), startEquity: z.number().positive().max(1e9), confirm: z.string().max(80).optional(),
   expected: z.object({ trades: z.number(), avgR: z.number(), stdR: z.number(), winRate: z.number(), tradesPerWeek: z.number() }).nullable().optional(),
 });
@@ -129,8 +129,8 @@ export function createServer(d: ServerDeps): Hono {
     let x = connectionInput.parse(await c.req.json());
     if (x.provider === "ctrader") { const a = await d.conns.ctraderAccount(x.grantId, x.accountId); x = { ...x, env: a.env, login: a.login }; }
     // Prove the key works before storing it.
-    const account = await makeBroker({ ...x, id: "new" }, d.conns.ctrader).account();
-    return c.json({ connection: d.conns.add(x), account });
+    const b = makeBroker({ ...x, id: "new" }, d.conns.ctrader), note = (await b.checkKey?.())?.note ?? "", account = await b.account();
+    return c.json({ connection: d.conns.add(x), account, note });
   });
   app.get("/ctrader", (c) => c.json({ app: d.conns.ctraderApp(), signIn: d.ctraderSignIn ?? "https://id.ctrader.com/my/settings/openapi/grantingaccess/" }));
   app.put("/ctrader", async (c) => { d.conns.setCtraderApp(z.object({ clientId: z.string().trim().min(1).max(300), clientSecret: z.string().trim().min(1).max(300) }).parse(await c.req.json())); return c.json({ ok: true }); });

@@ -2,22 +2,16 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { BROKERS, type KeyBroker } from "@/components/brokers";
 import { CtraderConnect } from "@/components/ctrader";
 import { PhoneBrokers } from "@/components/phone-broker";
 import { KINDS, SecretForm } from "@/components/secret-form";
 import { Button, Dialog, EnvBadge, Field, Input, Loading, Notice } from "@/components/ui";
-import { PROVIDER, api, type Connection } from "@/lib/api";
+import { PROVIDER, api } from "@/lib/api";
 import { fmtMoney } from "@/lib/format";
 import { saveLink, serverLink, signIn, type ServerLink } from "@/lib/link";
 import { REPO, STATIC } from "@/lib/links";
 
-/** cTrader signs in on its own site, so it has a form of its own. */
-type Provider = Exclude<Connection["provider"], "ctrader">;
-const BROKERS: Record<Provider, { name: string; what: string; practice: string; help: string; fields: [string, string, boolean][] }> = {
-  oanda: { name: "OANDA", what: "Forex, gold, indices", practice: "Practice", help: "In OANDA's account hub, open Manage API Access and generate a token. The account ID looks like 101-004-1234567-001. Practice and live use different tokens.", fields: [["accountId", "Account ID", false], ["token", "API token", true]] },
-  alpaca: { name: "Alpaca", what: "US stocks and ETFs", practice: "Paper", help: "On Alpaca's dashboard, switch to the paper or live account, then generate an API key. Each account has its own pair.", fields: [["keyId", "Key ID", false], ["secret", "Secret key", true]] },
-  binance: { name: "Binance futures", what: "Crypto perpetuals", practice: "Testnet", help: "Create an API key with futures trading allowed. Leave withdrawals off and limit the key to this machine's IP address. Testnet keys come from Binance's futures demo site.", fields: [["keyId", "API key", false], ["secret", "Secret key", true]] },
-};
 const CHANNELS = {
   telegram: { name: "Telegram", help: "Message @BotFather, send /newbot and copy the token. Then message your new bot once, and get your chat ID from @userinfobot.", fields: [["botToken", "Bot token", true], ["chatId", "Chat ID", false]] },
   webhook: { name: "Webhook, Discord or Slack", help: "Paste a Discord or Slack webhook address and messages arrive as text. Any other https address receives JSON.", fields: [["url", "Webhook address", true]] },
@@ -56,14 +50,14 @@ function LinkServer({ known }: { known: string }) {
           {error && <Notice kind="error">{error}</Notice>}
           <div className="flex gap-2"><Button type="submit" variant="primary" busy={busy} disabled={!address.trim() || !password}>{known ? "Sign in" : "Link server"}</Button>{known && <Button onClick={() => { saveLink(null); location.reload(); }}>Unlink</Button>}</div>
         </form></section>
-      {!known && <section><h2 className="text-lg">No server yet?</h2><p className="mt-2 text-ink2">Any small Linux server works, and setup is one command. It prints the address and password to enter above.</p><a className="mt-2 inline-block text-sel hover:underline" href={`${REPO}#run-it-around-the-clock-on-your-own-server`}>How to set one up</a><p className="mt-4 text-sm text-ink2">Without a server, everything works here while the app is open. Strategies are kept in this browser.</p></section>}
+      {!known && <section><h2 className="text-lg">No server yet?</h2><p className="mt-2 text-ink2">Any small Linux server works, and setup is one command. It prints the address and password to enter above.</p><a className="mt-2 inline-block text-sel hover:underline" href={`${REPO}#run-it-around-the-clock-on-your-own-server`}>How to set one up</a><p className="mt-4 text-sm text-ink2">Without a server, strategies are kept on this device.</p></section>}
     </div>
   );
 }
 
 function Connections() {
   const qc = useQueryClient(), conns = useQuery({ queryKey: ["connections"], queryFn: api.connections }), chans = useQuery({ queryKey: ["channels"], queryFn: api.channels }), { data: status } = useQuery({ queryKey: ["status"], queryFn: api.status });
-  const [adding, setAdding] = useState<Provider | null>(null), [ctrader, setCtrader] = useState(false), [channel, setChannel] = useState<keyof typeof CHANNELS | null>(null), [removing, setRemoving] = useState<{ kind: "connection" | "channel"; id: string; label: string } | null>(null), [testing, setTesting] = useState("");
+  const [adding, setAdding] = useState<KeyBroker | null>(null), [ctrader, setCtrader] = useState(false), [channel, setChannel] = useState<keyof typeof CHANNELS | null>(null), [removing, setRemoving] = useState<{ kind: "connection" | "channel"; id: string; label: string } | null>(null), [testing, setTesting] = useState("");
   const refresh = () => Promise.all(["connections", "channels", "sources"].map((k) => qc.invalidateQueries({ queryKey: [k] })));
   const test = async (id: string, f: () => Promise<string>) => { setTesting(id); try { toast(await f()); } catch (e) { toast.error((e as Error).message); } setTesting(""); };
   if (conns.isPending || chans.isPending) return <Loading />;
@@ -74,8 +68,8 @@ function Connections() {
       <section>
         <h1 className="text-xl">Brokers and market data</h1><p className="mt-1 mb-4 max-w-prose text-ink2">One connection covers both prices and orders. Keys are checked with the broker, encrypted, and stored on the machine running the engine. They are never shown again or sent to this browser.</p>
         {conns.data!.length > 0 && <ul className="mb-4 divide-y border-y">{conns.data!.map((c) => <li key={c.id} className="flex flex-wrap items-center gap-3 py-2.5"><span className="font-medium">{c.label}</span><span className="text-sm text-ink2">{PROVIDER[c.provider]}, {c.hint}</span><EnvBadge env={c.env} /><span className="ml-auto flex gap-1"><Button size="sm" variant="ghost" busy={testing === c.id} onClick={() => void test(c.id, async () => { const a = await api.testConnection(c.id); return `Connected. Balance ${fmtMoney(a.equity)} ${a.currency}`; })}>Test</Button><Button size="sm" variant="ghost" onClick={() => setRemoving({ kind: "connection", id: c.id, label: c.label })}>Remove</Button></span></li>)}</ul>}
-        <div className="grid gap-px overflow-hidden rounded-md border bg-line sm:grid-cols-2 lg:grid-cols-4"><button type="button" onClick={() => setCtrader(true)} className="bg-panel p-4 text-left hover:bg-raised"><span className="font-medium">Connect cTrader</span><span className="block text-sm text-ink2">Your broker or prop firm</span></button>{(Object.keys(BROKERS) as Provider[]).map((p) => <button key={p} type="button" onClick={() => setAdding(p)} className="bg-panel p-4 text-left hover:bg-raised"><span className="font-medium">Connect {BROKERS[p].name}</span><span className="block text-sm text-ink2">{BROKERS[p].what}</span></button>)}</div>
-        <p className="mt-3 text-sm text-ink2">No account needed: simulated markets, Binance price history and CSV files exported from TradingView or MetaTrader. {status && !status.allowLive && "Real-money trading is off until you set ALLOW_LIVE_TRADING=true."}</p>
+        <div className="grid gap-px overflow-hidden rounded-md border bg-line sm:grid-cols-2 lg:grid-cols-3"><button type="button" onClick={() => setCtrader(true)} className="bg-panel p-4 text-left hover:bg-raised"><span className="font-medium">Connect cTrader</span><span className="block text-sm text-ink2">Your broker or prop firm</span></button>{(Object.keys(BROKERS) as KeyBroker[]).map((p) => <button key={p} type="button" onClick={() => setAdding(p)} className="bg-panel p-4 text-left hover:bg-raised"><span className="font-medium">Connect {BROKERS[p].name}</span><span className="block text-sm text-ink2">{BROKERS[p].what}</span></button>)}</div>
+        <p className="mt-3 text-sm text-ink2">No account needed: simulated markets, Bybit and Binance price history, and CSV files exported from TradingView or MetaTrader. {status && !status.allowLive && "Real-money trading is off until you set ALLOW_LIVE_TRADING=true."}</p>
       </section>
       <section>
         <h2 className="text-xl">Notifications</h2><p className="mt-1 mb-4 max-w-prose text-ink2">Everything appears in the app. Add a channel to hear about trades when you&apos;re away from it.</p>
@@ -85,7 +79,7 @@ function Connections() {
       <section><h2 className="text-xl">Strategy writing</h2><p className="mt-1 max-w-prose text-ink2">{status?.ai ? "Claude reads your descriptions. Every script it writes is compiled and checked before you see it." : "Descriptions are read by a built-in phrase reader, which works offline and handles common setups. Set ANTHROPIC_API_KEY in .env and restart the engine to have Claude read free-form descriptions."}</p></section>
       {ctrader && <CtraderConnect onClose={() => setCtrader(false)} />}
       {adding && <SecretForm key={adding} title={`Connect ${BROKERS[adding].name}`} help={BROKERS[adding].help} fields={BROKERS[adding].fields} env={BROKERS[adding].practice} label={BROKERS[adding].name} submit="Check and connect" onClose={() => setAdding(null)}
-        onSubmit={async (v) => { const r = await api.addConnection({ provider: adding, ...v }); await refresh(); return `Connected. Balance ${fmtMoney(r.account.equity)} ${r.account.currency}`; }} />}
+        onSubmit={async (v) => { const r = await api.addConnection({ provider: adding, ...v }); await refresh(); return `Connected. Balance ${fmtMoney(r.account.equity)} ${r.account.currency}${r.note ? `. ${r.note}` : ""}`; }} />}
       {channel && <SecretForm key={channel} title={`Add ${CHANNELS[channel].name}`} help={CHANNELS[channel].help} fields={CHANNELS[channel].fields as unknown as [string, string, boolean][]} kinds label={CHANNELS[channel].name.split(",")[0]} submit="Add channel" onClose={() => setChannel(null)}
         onSubmit={async (v, kinds) => { await api.addChannel({ type: channel, ...v, kinds }); await refresh(); return "Channel added. Send a test to check it"; }} />}
       <Dialog open={!!removing} onOpenChange={(o) => !o && setRemoving(null)} title={`Remove ${removing?.label}?`} description="The stored keys are deleted. You can add it again later."><div className="flex justify-end gap-2"><Button onClick={() => setRemoving(null)}>Keep it</Button><Button variant="danger" onClick={() => void (removing!.kind === "connection" ? api.deleteConnection(removing!.id) : api.deleteChannel(removing!.id)).then(() => { setRemoving(null); return refresh(); }).catch((e: Error) => toast.error(e.message))}>Remove</Button></div></Dialog>

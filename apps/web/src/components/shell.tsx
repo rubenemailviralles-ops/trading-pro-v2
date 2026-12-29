@@ -8,6 +8,7 @@ import { Toaster, toast } from "sonner";
 import { ApiError, api, openStream, type AppEvent, type LiveItem } from "@/lib/api";
 import { ago, cn, fmtR, tone } from "@/lib/format";
 import { serverLink } from "@/lib/link";
+import { native } from "@/lib/native";
 import { initPrefs } from "@/lib/store";
 import { PinForm, useAwake } from "./phone-broker";
 import { Button, Dialog, Popover, TipProvider } from "./ui";
@@ -34,7 +35,7 @@ function useStream(enabled: boolean): boolean {
       qc.setQueryData<AppEvent[]>(["events"], (old) => [ev, ...(old ?? [])].slice(0, 100));
       if (ev.deploymentId) void qc.invalidateQueries({ queryKey: ["deployment", ev.deploymentId] });
       if (ev.kind !== "stop") (ev.kind === "error" ? toast.error : ev.kind === "warning" ? toast.warning : toast)(ev.title, { description: ev.body });
-      if (["opened", "closed", "error"].includes(ev.kind) && document.hidden && "Notification" in window && Notification.permission === "granted") new Notification(ev.title, { body: ev.body, tag: String(ev.id) });
+      if (["opened", "closed", "error"].includes(ev.kind) && document.hidden && !native && "Notification" in window && Notification.permission === "granted") new Notification(ev.title, { body: ev.body, tag: String(ev.id) });
     } });
   }, [qc, enabled]);
   return up;
@@ -46,7 +47,7 @@ const isOn = (href: string, path: string) => (href === "/" ? path === "/" || pat
 function Shell({ children }: { children: ReactNode }) {
   const path = usePathname().replace(/(.)\/$/, "$1"), bare = path === "/login";
   const [linked, setLinked] = useState(false);
-  useEffect(() => setLinked(!!serverLink()), []);
+  useEffect(() => { setLinked(!!serverLink()); if (serverLink()) native?.running(0, ""); }, []);
   const up = useStream(!bare), { data: items } = useQuery({ queryKey: ["deployments"], queryFn: api.deployments, enabled: !bare });
   // Inside a strategy, phones get that page's own header and stage bar instead.
   const inside = path === "/s", open = items?.some((x) => x.live?.position), real = items?.some((x) => x.deployment.env === "live" && x.deployment.status !== "stopped");
@@ -71,7 +72,7 @@ function Shell({ children }: { children: ReactNode }) {
       {!up && linked && <div role="alert" className="shrink-0 border-b border-down/40 bg-down/10 px-4 py-1.5 text-sm">Your server can&apos;t be reached, or you need to <Link href="/connections" className="underline">sign in again</Link>. Running strategies keep trading there either way.</div>}
       {!up && !linked && <div role="alert" className="shrink-0 border-b border-down/40 bg-down/10 px-4 py-1.5 text-sm">The engine isn&apos;t reachable. Live prices and backtest data are paused; this page reconnects by itself. If it stays like this, start the engine with <code className="font-mono text-xs">npm run dev</code>.</div>}
       {status?.keys === "locked" && path !== "/connections" && <div role="alert" className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-live/40 bg-live/10 px-4 py-2 text-sm"><span>{mine ? "Your broker strategies are waiting. Enter your PIN so this app can manage them." : "Your broker connection is locked."}</span><Button size="sm" onClick={() => setAsking(true)}>Enter PIN</Button></div>}
-      {here && mine && status?.keys === "open" && path.startsWith("/live") && <div className="shrink-0 border-b bg-panel px-4 py-1.5 text-sm text-ink2">Trading through your broker while this app stays open on your screen.</div>}
+      {here && mine && status?.keys === "open" && path.startsWith("/live") && <div className="shrink-0 border-b bg-panel px-4 py-1.5 text-sm text-ink2">{native ? "Trading through your broker. You can lock the phone or close the app." : "Trading through your broker while this app stays open on your screen."}</div>}
       <Dialog open={asking} onOpenChange={setAsking} title="Enter your PIN"><PinForm first={false} onDone={() => setAsking(false)} /></Dialog>
       <main className="min-h-0 flex-1 overflow-auto overscroll-contain">{children}</main>
       {!inside && <nav aria-label="Main" className="grid shrink-0 grid-cols-5 border-t bg-panel pb-[env(safe-area-inset-bottom)] md:hidden">

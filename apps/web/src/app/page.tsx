@@ -8,6 +8,7 @@ import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button, Dialog, Loading, Notice, Tip } from "@/components/ui";
 import { api, type Strategy } from "@/lib/api";
+import { give } from "@/components/give";
 import { ago, cn, fmtInt, fmtNum, fmtPct, fmtR, fmtTime, tone } from "@/lib/format";
 import { strategyHref } from "@/lib/links";
 import { BLANK, TEMPLATES } from "@/lib/templates";
@@ -24,7 +25,7 @@ export default function Library() {
     try { const s = await api.saveStrategy(blank(x)); router.push(strategyHref(s.id)); } catch (e) { toast.error((e as Error).message); setBusy(""); }
   };
   const file = useRef<HTMLInputElement>(null);
-  const save = (s: Strategy) => { const { id: _i, createdAt: _c, updatedAt: _u, summary: _s, ...rest } = s, a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify({ tradingPro: 1, ...rest }, null, 2)], { type: "application/json" })); a.download = `${s.name.replace(/[^\w-]+/g, "-")}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); };
+  const save = (s: Strategy) => { const { id: _i, createdAt: _c, updatedAt: _u, summary: _s, ...rest } = s; void give(`${s.name.replace(/[^\w-]+/g, "-")}.json`, "application/json", JSON.stringify({ tradingPro: 1, ...rest }, null, 2)); };
   const load = async (f: File) => { try { const x = JSON.parse(await f.text()) as Partial<Strategy> & { tradingPro?: number }; if (x.tradingPro !== 1 || typeof x.script !== "string") throw new Error("That isn't a strategy exported from Trading Pro"); await create({ name: String(x.name ?? "Imported").slice(0, 80), description: String(x.description ?? ""), script: x.script, source: x.source, symbol: x.symbol, tf: x.tf, costs: x.costs, summary: null }, "import"); } catch (e) { toast.error(e instanceof SyntaxError ? "That file isn't a strategy export" : (e as Error).message); } };
   const starters = (
     <div className="grid gap-px overflow-hidden rounded-md border bg-line sm:grid-cols-2">

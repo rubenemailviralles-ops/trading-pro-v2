@@ -10,6 +10,7 @@ export const connectionInput = z.discriminatedUnion("provider", [
   z.object({ provider: z.literal("oanda"), env: z.enum(["practice", "live"]), label: s, token: s, accountId: s }),
   z.object({ provider: z.literal("alpaca"), env: z.enum(["practice", "live"]), label: s, keyId: s, secret: s }),
   z.object({ provider: z.literal("binance"), env: z.enum(["practice", "live"]), label: s, keyId: s, secret: s }),
+  z.object({ provider: z.literal("bybit"), env: z.enum(["practice", "live"]), label: s, keyId: s, secret: s }),
   z.object({ provider: z.literal("ctrader"), env: z.enum(["practice", "live"]), label: s, accountId: z.string().regex(/^\d{1,15}$/), grantId: z.uuid(), login: s }),
 ]);
 export type Connection = z.infer<typeof connectionInput> & { id: string };

@@ -34,9 +34,9 @@ export interface Strategy {
 export interface Version { id: number; at: number; note: string; script: string; symbol: string; tf: string; summary: Strategy["summary"] }
 export interface Expected { trades: number; avgR: number; stdR: number; winRate: number; tradesPerWeek: number }
 export interface Source { id: string; label: string; needsKey: boolean; note: string; connected: boolean; /** Connected on this device, but waiting for the PIN. */ locked?: boolean; symbols: { id: string; label: string }[]; /** Further markets, found by typing. */ more?: { id: string; label: string }[] }
-export const PROVIDER = { oanda: "OANDA", alpaca: "Alpaca", binance: "Binance futures", ctrader: "cTrader" } as const;
+export const PROVIDER = { oanda: "OANDA", alpaca: "Alpaca", binance: "Binance futures", bybit: "Bybit", ctrader: "cTrader" } as const;
 export interface CtraderAccount { accountId: number; env: "practice" | "live"; login: string; broker: string; connected: boolean }
-export interface Connection { id: string; provider: "oanda" | "alpaca" | "binance" | "ctrader"; env: "practice" | "live"; label: string; hint: string }
+export interface Connection { id: string; provider: "oanda" | "alpaca" | "binance" | "bybit" | "ctrader"; env: "practice" | "live"; label: string; hint: string }
 export interface Channel { id: string; type: "webhook" | "telegram" | "email"; label: string; kinds: string[] }
 export interface LivePosition { side: Side; entry: number; entryTime: number; stop: number; stopKind: string; initialStop: number; target: number | null; qty: number; risk: number; r: number; mfeR: number; maeR: number; pnl: number; legs?: { kind: "take" | "add"; part: number; price: number; done: boolean }[] }
 export interface Snapshot { id: string; price: number | null; priceAt: number; position: LivePosition | null; todayR: number; tradesToday: number; equity: number; health: "ok" | "waiting" | "retrying"; message: string; nextBarAt: number }
@@ -72,7 +72,7 @@ export const api = {
     return { symbol, tf, length: n, t: col(0), o: col(1), h: col(2), l: col(3), c: col(4), v: col(5) };
   },
   connections: () => json<Connection[]>("GET", "/connections"),
-  addConnection: (x: Record<string, string>) => json<{ connection: Connection; account: { equity: number; currency: string } }>("POST", "/connections", x),
+  addConnection: (x: Record<string, string>) => json<{ connection: Connection; account: { equity: number; currency: string }; note?: string }>("POST", "/connections", x),
   unlock: (pin: string) => json("POST", "/keys", { pin }),
   lock: () => json("POST", "/keys/lock"),
   wipeKeys: () => json("DELETE", "/keys"),

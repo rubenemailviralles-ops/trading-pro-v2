@@ -7,6 +7,7 @@ import { START_EQUITY, usePrefs } from "@/lib/store";
 import { RRuler } from "../r-ruler";
 import { Button, Dialog, Info, Input, Popover, Segmented, Select, SimulatedNote } from "../ui";
 import { Calendar, DOW, Distribution, Excursion, Months, Panel, Sessions, TimeHeat, Weekdays } from "./charts";
+import { give } from "../give";
 import { EquityChart, useWidth } from "./equity";
 
 const iso = (t: number, tz: string) => localClock(tz)(t).day;
@@ -138,7 +139,7 @@ function TradeTable({ trades, tz, onOpen }: { trades: Trade[]; tz: string; onOpe
   const save = () => {
     const head = "id,side,entry_time_utc,exit_time_utc,entry,exit,initial_stop,target,r,mfe_r,mae_r,bars,exit_reason,session";
     const body = [...trades].map((t) => [t.id, t.side, new Date(t.entryTime).toISOString(), new Date(t.exitTime).toISOString(), t.entry, t.exit, t.initialStop, t.target ?? "", t.r.toFixed(4), t.mfeR.toFixed(4), t.maeR.toFixed(4), t.bars, t.reason, t.session].join(","));
-    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([[head, ...body].join("\n")], { type: "text/csv" })); a.download = "trades.csv"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    void give("trades.csv", "text/csv", [head, ...body].join("\n"));
   };
   return (
     <Panel title="Trades" note={onOpen && "Click a trade to watch it on the chart"} action={<div className="flex flex-wrap justify-end gap-2"><Segmented label="Sort trades" value={sort} onChange={(v) => { setSort(v); setN(25); }} options={[{ value: "new", label: "Newest" }, { value: "best", label: "Best" }, { value: "worst", label: "Worst" }]} /><Button onClick={save}><Download className="size-3.5" />CSV</Button></div>}>

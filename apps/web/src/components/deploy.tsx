@@ -9,6 +9,7 @@ import { PROVIDER, api } from "@/lib/api";
 import { cn, fmtMoney, fmtNum, fmtR } from "@/lib/format";
 import { useStandalone } from "@/lib/link";
 import { liveHref } from "@/lib/links";
+import { native } from "@/lib/native";
 import { START_EQUITY, useWorkspace } from "@/lib/store";
 import { GuardFields, newDraft, readDraft, useGuards, type GuardDraft } from "./guard";
 import { Button, EnvBadge, Field, Input, Loading, Notice, Switch } from "./ui";
@@ -35,7 +36,7 @@ export function Deploy() {
   const conn = conns?.find((c) => c.id === where) ?? null, env = conn?.env ?? "paper", riskText = risk ?? String(ast.riskPct), r = Number(riskText), lim = Number(limit), bal = Number(balance);
   const mismatch = conn && conn.provider !== w.market.source, isLive = env === "live", csv = w.market.source === "csv";
   const locked = !!conn && status?.keys === "locked";
-  const problem = locked ? "Enter your PIN under Connections first." : csv ? "A CSV file has no live prices. Pick a live market at the top of this page." : mode === "script" && w.errors.length ? "Fix the rules under Build first." : mode === "script" && ast.legs.length && conn?.provider === "alpaca" ? "Alpaca locks the shares under the stop, so \"take\" and \"add\" lines can't run there safely. Remove them, or use paper, OANDA, cTrader or Binance." : mismatch ? `Prices and orders must come from the same place. Switch the market at the top to ${PROVIDER[conn.provider]}.`
+  const problem = locked ? "Enter your PIN under Connections first." : csv ? "A CSV file has no live prices. Pick a live market at the top of this page." : mode === "script" && w.errors.length ? "Fix the rules under Build first." : mode === "script" && ast.legs.length && conn?.provider === "alpaca" ? "Alpaca locks the shares under the stop, so \"take\" and \"add\" lines can't run there safely. Remove them, or use paper, OANDA, cTrader, Bybit or Binance." : mismatch ? `Prices and orders must come from the same place. Switch the market at the top to ${PROVIDER[conn.provider]}.`
     : isLive && !status?.allowLive ? alone ? "Real money is switched off. Turn it on under Connections." : "Real-money trading is switched off. Set ALLOW_LIVE_TRADING=true in .env and restart the engine." : !(r > 0 && r <= 10) ? "Risk per trade must be above 0% and at most 10%." : !(lim > 0) ? "Set a daily loss limit above zero." : !conn && !(bal > 0) ? "Set a paper balance above zero." : isLive && confirm.trim() !== w.name.trim() ? "Type the strategy name to confirm." : "";
   const guarded = conn && guards?.find((g) => g.key === `conn:${conn.id}`), shown = { ...draft, size: draft.size || (conn ? "" : balance) }, guard = guardOn && !guarded ? readDraft(shown, conn?.label ?? w.name.trim()) : null;
   const stop = problem || (guardOn && !guarded && !guard ? "Fill in the guard's numbers, or switch it off." : "");
@@ -54,8 +55,8 @@ export function Deploy() {
       <div className="space-y-7">
         <fieldset><legend className="mb-2 font-medium">Where should it trade?</legend>
           <div className="divide-y rounded-md border">
-            <Option on={where === "paper"} onClick={() => setWhere("paper")} title="Paper" env="paper">{alone ? "Simulated fills, while this app stays open." : "Live prices, simulated fills. No account needed."}</Option>
-            {conns.map((c) => <Option key={c.id} on={where === c.id} onClick={() => setWhere(c.id)} title={c.label} env={c.env}>{PROVIDER[c.provider]}, {c.hint}{alone && ". Trades only while this app is open on your screen"}</Option>)}
+            <Option on={where === "paper"} onClick={() => setWhere("paper")} title="Paper" env="paper">{alone && !native ? "Simulated fills, while this app stays open." : "Live prices, simulated fills. No account needed."}</Option>
+            {conns.map((c) => <Option key={c.id} on={where === c.id} onClick={() => setWhere(c.id)} title={c.label} env={c.env}>{PROVIDER[c.provider]}, {c.hint}{alone && !native && ". Trades only while this app is open on your screen"}</Option>)}
           </div>
           <Link href="/connections" className="mt-2 inline-block text-sm text-sel hover:underline">Connect a broker</Link>
         </fieldset>

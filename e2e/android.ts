@@ -1,0 +1,104 @@
+/**
+ * Runs the Android app on an emulator against a pretend Bybit and checks the one thing it exists for: trading goes on
+ * with the phone locked and asleep, after Android kills the app, and after the phone restarts.
+ *   node --import tsx e2e/android.ts path/to/app-debug.apk
+ */
+import { execFileSync, spawn } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
+import WebSocket from "ws";
+
+const APP = "pro.trading.app", KEY = "demo-key-1234", SECRET = "demo-secret", PIN = "482913x", shots = "test-results/android";
+mkdirSync(shots, { recursive: true });
+const adb = (...a: string[]) => execFileSync("adb", a, { encoding: "utf8", maxBuffer: 5e7, timeout: 90_000 }).trim();
+const sh = (c: string) => adb("shell", c), tryAdb = (...a: string[]) => { try { return adb(...a); } catch { return ""; } };
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms)), log = (...x: unknown[]) => console.log(new Date().toISOString().slice(11, 19), ...x);
+function check(ok: unknown, what: string): void { log(ok ? "  ok " : "FAIL ", what); if (!ok) throw new Error(what); }
+async function until<T>(what: string, f: () => Promise<T> | T, ms = 60_000): Promise<NonNullable<T>> {
+  const end = Date.now() + ms; let err: unknown;
+  while (Date.now() < end) { try { const x = await f(); if (x) return x as NonNullable<T>; } catch (e) { err = e; } await wait(1000); }
+  throw new Error(`Timed out: ${what}${err ? ` (${(err as Error).message})` : ""}`);
+}
+interface State { orders: { side: string; stopLoss?: string; avgPrice: string; at: number; reduceOnly?: boolean }[]; size: number; stopLoss: string; polls: number[]; hosts: string[]; echoes: { method: string; body: string }[] }
+const state = async () => (await (await fetch("http://127.0.0.1:4320/state")).json()) as State;
+const pid = () => tryAdb("shell", `pidof ${APP}`).split(/\s+/)[0];
+const shot = (n: string) => { try { writeFileSync(`${shots}/${n}.png`, execFileSync("adb", ["exec-out", "screencap", "-p"], { maxBuffer: 5e7 })); } catch { /* only for looking at */ } };
+
+/** Talks to the app's page the way Chrome's inspector does. */
+async function page() {
+  const p = await until("the app's page", pid);
+  tryAdb("forward", "--remove", "tcp:9333"); adb("forward", "tcp:9333", `localabstract:webview_devtools_remote_${p}`);
+  const t = await until("the page's inspector", async () => ((await (await fetch("http://127.0.0.1:9333/json")).json()) as { url: string; webSocketDebuggerUrl: string }[]).find((x) => x.url.includes("/trading-pro-v2/")));
+  const ws = new WebSocket(t.webSocketDebuggerUrl); await new Promise((ok, no) => { ws.once("open", ok); ws.once("error", no); });
+  let n = 0;
+  const run = <T,>(code: string) => new Promise<T>((ok, no) => {
+    const id = ++n, timer = setTimeout(() => no(new Error("The page did not answer")), 30_000);
+    const on = (m: WebSocket.RawData) => { const r = JSON.parse(String(m)) as { id: number; result?: { result: { value: T }; exceptionDetails?: { exception?: { description?: string } } } }; if (r.id !== id) return; ws.off("message", on); clearTimeout(timer); if (r.result?.exceptionDetails) no(new Error(r.result.exceptionDetails.exception?.description)); else ok(r.result!.result.value); };
+    ws.on("message", on); ws.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression: code, awaitPromise: true, returnByValue: true, userGesture: true } }));
+  });
+  const press = (text: string) => until(`button "${text}"`, () => run<boolean>(`(() => { const b = [...document.querySelectorAll("button,a")].reverse().find((x) => x.textContent.trim().startsWith(${JSON.stringify(text)}) && !x.disabled); b?.click(); return !!b; })()`), 40_000);
+  const fill = (label: string, v: string) => until(`field "${label}"`, () => run<boolean>(`(() => { const l = [...document.querySelectorAll("label")].reverse().find((x) => x.textContent.trim().startsWith(${JSON.stringify(label)})); const i = l && (l.control ?? l.querySelector("input")); if (!i) return false; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(i, ${JSON.stringify(v)}); i.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`), 40_000);
+  const sees = (text: string, ms = 40_000) => until(`text "${text}"`, () => run<boolean>(`document.body.innerText.includes(${JSON.stringify(text)})`), ms);
+  return { run, press, fill, sees, close: () => ws.close() };
+}
+const gaps = (t: number[], from: number, to: number) => { const x = [from, ...t.filter((v) => v > from && v < to), to]; return Math.max(...x.slice(1).map((v, i) => v - x[i])) / 1000; };
+const tunnel = () => { adb("reverse", "tcp:4400", "tcp:4400"); adb("reverse", "tcp:4320", "tcp:4320"); };
+
+const servers = ["e2e/static-server.ts", "e2e/fake-bybit.ts"].map((f) => spawn("npx", ["tsx", f], { stdio: "inherit", detached: true }));
+async function main() {
+  await until("the test servers", async () => (await fetch("http://127.0.0.1:4400/trading-pro-v2/")).ok && (await fetch("http://127.0.0.1:4320/health")).ok);
+  tunnel(); adb("install", "-r", "-g", process.argv[2]);
+  log("WebView", sh("dumpsys webviewupdate | grep -m1 'Current WebView'"), "Android", sh("getprop ro.build.version.release"));
+  // What the person allows with the two buttons under Connections.
+  sh(`dumpsys deviceidle whitelist +${APP}`);
+  sh(`am start -W -n ${APP}/.MainActivity`);
+  let p = await page();
+  await p.sees("Strategies"); shot("1-home");
+
+  log("The bridge");
+  const call = (url: string, method: string) => p.run<string>(`new Promise((ok) => { const was = window.__tpHttp, id = 900000 + Math.random() * 1000 | 0; window.__tpHttp = (r) => { if (r.id === id) { window.__tpHttp = was; ok(r.error ?? r.status + r.body); } else was?.(r); }; TPNative.http(id, JSON.stringify({ url: ${JSON.stringify(url)}, method: ${JSON.stringify(method)}, headers: {}, body: ${method === "GET" || method === "DELETE" ? "null" : '"x=1"'} })); })`);
+  for (const m of ["GET", "POST", "PUT", "PATCH", "DELETE"]) { const r = await call("https://paper-api.alpaca.markets/echo", m); check(r.startsWith("200") && r.includes(`"${m}"`), `${m} reaches a broker`); }
+  for (const u of ["https://example.com/echo", "http://api.bybit.com/echo", "https://api.bybit.com@example.com/echo", "https://api.bybit.com:8443/echo"]) check((await call(u, "GET")) === "This address isn't allowed", `${u} is refused`);
+  check((await state()).hosts.join() === "paper-api.alpaca.markets", "only the allowed broker was called");
+
+  log("Connecting Bybit with a PIN");
+  await p.run("location.href = '/trading-pro-v2/connections/'"); await wait(2000); p.close(); p = await page();
+  await p.sees("Trade from this app"); await p.sees("with the screen locked");
+  await p.fill("Choose a PIN", PIN); await p.fill("Type it again", PIN); await p.press("Set PIN");
+  await p.press("Connect Bybit"); await p.fill("API key", KEY); await p.fill("Secret key", "wrong"); await p.press("Check and connect"); await p.sees("The secret key is wrong"); shot("2-wrong-key");
+  await p.fill("Secret key", SECRET); await p.press("Check and connect"); await p.sees("Balance 50,000 USDT"); await p.sees("ends in 1234"); shot("3-connected");
+  for (const b of ["Connect OANDA", "Connect Binance", "Connect Alpaca", "Connect cTrader"]) await p.sees(b);
+  const stored = await p.run<string>("JSON.stringify({ ...localStorage })"); check(!stored.includes(SECRET) && !stored.includes(KEY) && !stored.includes(PIN), "no key or PIN is readable in storage");
+  check(!sh(`run-as ${APP} cat shared_prefs/shell.xml`).includes(SECRET), "nor in the app's own files");
+
+  log("Starting a strategy, then loading the page again: no PIN needed");
+  await p.run(`(() => { const c = JSON.parse(localStorage.getItem("tp:keys")).list[0].id; localStorage.setItem("tp:deployment:lock-test", JSON.stringify({ group: null, id: "lock-test-0001", strategyId: null, name: "Lock test", script: 'strategy "Always long"\\nlong when close > 0\\nstop 5%\\nrisk 1%\\n', mode: "script", hookToken: null, source: "bybit", symbol: "BTCUSDT", tf: "1m", costs: { commissionBps: 5.5, slippageBps: 1 }, connectionId: c, env: "practice", riskPct: 1, maxDailyLossR: 3, expected: null, status: "running", startedAt: Date.now(), startEquity: 10000, state: { pos: null, qty: 0, ref: null, pending: null, lastBar: 0, equity: 10000, seq: 0 } })); location.href = "/trading-pro-v2/live/"; })()`);
+  await until("the first price check", async () => (await state()).polls.length > 0);
+  await until("the permanent notification", () => sh("dumpsys notification --noredact").includes("1 strategy running")); shot("4-running");
+
+  log("Locking the phone, pulling the charger and forcing deep sleep");
+  p.close(); sh("input keyevent KEYCODE_HOME"); await wait(1000); sh("input keyevent KEYCODE_SLEEP"); sh("dumpsys battery unplug"); await wait(2000);
+  log(sh("dumpsys deviceidle force-idle")); const asleep = Date.now();
+  check(sh("dumpsys power | grep -m1 mWakefulness=").match(/Asleep|Dozing/), "the screen is off"); check(sh("dumpsys deviceidle get deep") === "IDLE", "the phone is in deep sleep");
+  const o = await until("an order while locked", async () => { const s = await state(); return s.orders.length ? s : null; }, 150_000);
+  check(o.orders[0].at > asleep, `the trade opened ${Math.round((o.orders[0].at - asleep) / 1000)} s after locking`);
+  check(Math.abs(Number(o.orders[0].stopLoss) / Number(o.orders[0].avgPrice) - 0.95) < 0.01, "its stop went in with the order");
+  await wait(330_000);
+  const s1 = await state(), gap = gaps(s1.polls, asleep, Date.now()); check(sh("dumpsys deviceidle get deep") === "IDLE", "still in deep sleep"); check(gap < 12, `checked the price all through six minutes of sleep, longest gap ${gap.toFixed(1)} s`);
+  check(s1.orders.length === 1, "one trade, not two"); p = await page(); log("   the page thinks it is", await p.run("document.visibilityState")); p.close();
+  check(sh("dumpsys notification --noredact").includes("long BTCUSDT"), "the notification shows the open trade");
+
+  log("Android kills the app"); const old = pid(); sh(`run-as ${APP} kill -9 ${old}`); const killed = Date.now();
+  await until("the app to come back by itself", async () => { const n = pid(); return n && n !== old && (await state()).polls.at(-1)! > killed + 1000; }, 180_000); log(`   back after ${Math.round((Date.now() - killed) / 1000)} s`);
+  await wait(75_000); check((await state()).orders.length === 1, "it picked up the open trade and opened no second one");
+
+  log("The phone restarts"); adb("reboot"); await wait(10_000); adb("wait-for-device"); await until("the phone to start", () => tryAdb("shell", "getprop sys.boot_completed") === "1", 240_000); const booted = Date.now(); tunnel();
+  await until("trading to continue without opening the app", async () => (await state()).polls.at(-1)! > booted, 240_000); log(`   back ${Math.round((Date.now() - booted) / 1000)} s after starting up`);
+  await wait(75_000); check((await state()).orders.length === 1, "still the same single trade");
+
+  log("Opening the app and stopping"); sh("input keyevent KEYCODE_WAKEUP"); sh("wm dismiss-keyguard"); await wait(1500); sh(`am start -W -n ${APP}/.MainActivity`); p = await page();
+  await p.run("location.href = '/trading-pro-v2/live/'"); await wait(3000); p.close(); p = await page(); await p.sees("Lock test"); await p.sees("Open at your broker"); shot("5-live");
+  await p.press("Close and stop everything"); await wait(1000); await p.press("Close and stop everything"); await until("the trade to close", async () => (await state()).size === 0);
+  await until("the service to end", () => !sh("dumpsys notification --noredact").includes("strategy running")); check(!sh(`dumpsys activity services ${APP}`).includes("isForeground=true"), "nothing keeps the phone awake once strategies stop"); p.close();
+  log("Everything passed");
+}
+main().then(() => 0, (e: Error) => { console.error(e.message); shot("failed"); console.log(tryAdb("logcat", "-d", "-t", "400", "TradingPro:V", "chromium:I", "ActivityManager:W", "AndroidRuntime:E", "*:S").slice(-9000)); return 1; }).then((code) => { for (const s of servers) try { process.kill(-s.pid!); } catch { /* gone */ } process.exit(code); });
