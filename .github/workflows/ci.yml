@@ -16,4 +16,6 @@ jobs:
       - run: npm run e2e
       - run: npm run build:static
         env: { NEXT_PUBLIC_BASE_PATH: /trading-pro-v2 }
+      # The static build reuses .next, so the server build has to come after it.
+      - run: npm run build
       - run: npx playwright test -c playwright.pages.config.ts
