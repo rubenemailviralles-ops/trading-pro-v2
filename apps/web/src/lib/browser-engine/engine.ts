@@ -3,7 +3,7 @@
  * live Runner, but stores everything in this browser and only ever trades on paper. There is
  * deliberately no broker code here and nowhere to put a key.
  */
-import { PUBLISHERS, headline, mergeHeadlines, type Headline, type HeadlineList, BINANCE_MARKETS, BINANCE_NOTE, BITSTAMP_MARKETS, BITSTAMP_NOTE, DEMO_SYMBOLS, realTrades, compile, tfToMs, translate, type Bar, type BitstampRow, type Costs, type Timeframe } from "@tp/core";
+import { PUBLISHERS, headline, parseRss, mergeHeadlines, type Headline, type HeadlineList, BINANCE_MARKETS, BINANCE_NOTE, BITSTAMP_MARKETS, BITSTAMP_NOTE, DEMO_SYMBOLS, realTrades, compile, tfToMs, translate, type Bar, type BitstampRow, type Costs, type Timeframe } from "@tp/core";
 import { groupView } from "@tp/engine/group";
 import { Guards, guardKey, guardView, type GuardInput, type GuardRow } from "@tp/engine/guard";
 import { Runner, type Snapshot } from "@tp/engine/runner";
@@ -131,18 +131,25 @@ async function history(source: string, symbol: string, tf: Timeframe, from: numb
 }
 
 // ---------- Headlines. Publishers don't let other sites read their feeds from a browser, so this uses a public service that gathers them.
-let news: HeadlineList | null = null;
+const DAY = 86_400_000;
 async function headlines(): Promise<HeadlineList> {
-  const now = Date.now();
-  if (news && now - news.at < 120_000) return news;
-  try {
-    const r = await fetch("https://cryptocurrency.cv/api/news?limit=100", { signal: AbortSignal.timeout(15_000), referrerPolicy: "no-referrer" });
-    if (!r.ok) throw new Error(String(r.status));
-    const rows = ((await r.json()) as { articles?: { title?: unknown; link?: unknown; source?: unknown; pubDate?: unknown }[] }).articles ?? [];
-    const known = new Map(PUBLISHERS.map((p) => [p.name.toLowerCase(), p.name as string])), all = rows.map((a) => headline(String(a.title ?? "").trim(), String(a.link ?? ""), String(a.source ?? "").slice(0, 40), Date.parse(String(a.pubDate)), now)).filter((h): h is Headline => !!h).map((h) => ({ ...h, source: known.get(h.source.toLowerCase()) ?? h.source }));
-    if (!all.length) throw new Error("empty");
-    return (news = { items: mergeHeadlines([all]), at: now, missing: [] });
-  } catch { if (news) return news; throw new HttpError("The public news service can't be reached from this browser right now. Try again in a minute, or link your server, which reads the news sites directly", 502); }
+  const now = Date.now(), old = read<HeadlineList | null>("headlines", null);
+  if (old && now - old.at < 120_000) return old;
+  const ask = (path: string) => fetch(`https://cryptocurrency.cv/api/${path}`, { signal: AbortSignal.timeout(15_000), referrerPolicy: "no-referrer" }).then((r) => { if (!r.ok) throw new Error(String(r.status)); return r; });
+  const known = new Map(PUBLISHERS.map((p) => [p.name.toLowerCase(), p.name as string]));
+  let fresh: Headline[] = [];
+  try { fresh = parseRss((await (await ask("rss")).text()).slice(0, 2_000_000), null, now); } catch { /* Try the shorter list below. */ }
+  if (!fresh.length) try {
+    const rows = ((await (await ask("news?limit=20")).json()) as { articles?: { title?: unknown; link?: unknown; source?: unknown; pubDate?: unknown }[] }).articles ?? [];
+    fresh = rows.map((a) => headline(String(a.title ?? "").trim(), String(a.link ?? ""), String(a.source ?? "").slice(0, 40), Date.parse(String(a.pubDate)), now)).filter((h): h is Headline => !!h);
+  } catch { /* Handled just below. */ }
+  // The service covers several languages, and this app is in English.
+  fresh = fresh.filter((h) => /[a-z]{3}/i.test(h.title) && !/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/.test(h.title)).map((h) => ({ ...h, source: known.get(h.source.toLowerCase()) ?? h.source }));
+  if (!fresh.length) { if (old) return old; throw new HttpError("The public news service can't be reached from this browser right now. Try again in a minute, or link your server, which reads the news sites directly", 502); }
+  // It sends about 20 at a time, so stories already seen stay for two days.
+  const list: HeadlineList = { items: mergeHeadlines([fresh, (old?.items ?? []).filter((h) => now - h.at < 2 * DAY)]), at: now, missing: [] };
+  write("headlines", list);
+  return list;
 }
 
 // ---------- Paper trading. One tab at a time runs it; when that tab closes, the next one takes over.

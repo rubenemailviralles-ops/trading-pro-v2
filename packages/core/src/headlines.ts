@@ -26,11 +26,12 @@ export function headline(title: string, link: string, source: string, at: number
   // A date in the future would pin a story to the top for ever.
   return url && t && Number.isFinite(at) && at <= now + 600_000 ? { title: t, url, source, at: Math.min(at, now), coins: coinsIn(t) } : null;
 }
-export function parseRss(xml: string, source: string, now = Date.now()): Headline[] {
+/** With no publisher given, each story names its own in its <source> tag, as in feeds that gather several. */
+export function parseRss(xml: string, source: string | null, now = Date.now()): Headline[] {
   const out: Headline[] = [];
   for (const [, item] of xml.matchAll(/<item[\s>]([\s\S]*?)<\/item>/gi)) {
     const tag = (n: string) => { const m = new RegExp(`<${n}(?:\\s[^>]*)?>([\\s\\S]*?)</${n}>`, "i").exec(item); return m ? text(m[1]) : ""; };
-    const h = headline(tag("title"), tag("link"), source, Date.parse(tag("pubDate") || tag("dc:date")), now);
+    const h = headline(tag("title"), tag("link"), source ?? (tag("source").slice(0, 40) || "Unknown source"), Date.parse(tag("pubDate") || tag("dc:date")), now);
     if (h) out.push(h);
   }
   return out;

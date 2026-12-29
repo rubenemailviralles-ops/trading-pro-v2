@@ -29,8 +29,11 @@ test("the browser edition works with no server: write, replay, stress, paper tra
 
 test("the browser edition: guard on paper, and headlines from the public service", async ({ page: p }) => {
   const now = Date.now(), items = [{ title: "Bitcoin steady", link: "https://news.example/1", source: "CoinTelegraph", pubDate: new Date(now - 6e5).toISOString() }, { title: "Nasty", link: "javascript:alert(1)", source: "X", pubDate: new Date(now).toISOString() }];
-  await p.route("https://cryptocurrency.cv/**", (r) => r.fulfill({ json: { articles: items }, headers: { "access-control-allow-origin": "*" } }));
+  const cors = { "access-control-allow-origin": "*" }; let feed = true;
+  await p.route("https://cryptocurrency.cv/**", (r) => r.request().url().endsWith("/rss") ? (feed ? r.fulfill({ body: `<rss>${items.map((x) => `<item><title><![CDATA[${x.title}]]></title><link>${x.link}</link><pubDate>${x.pubDate}</pubDate><source url="x">${x.source}</source></item>`).join("")}</rss>`, headers: cors }) : r.abort()) : r.fulfill({ json: { articles: [{ ...items[0], title: "From the short list", link: "https://news.example/2" }] }, headers: cors }));
   await p.goto(`${HOME}news/`); await expect(p.getByRole("link", { name: /Bitcoin steady/ })).toContainText("Cointelegraph"); await expect(p.getByText("Nasty")).toHaveCount(0); await expect(p.getByText("Coming up")).toBeVisible();
+  // Later the feed is down: the short list is used, and earlier stories stay.
+  feed = false; await p.evaluate(() => { const k = "tp:headlines", x = JSON.parse(localStorage.getItem(k)!); x.at = 0; localStorage.setItem(k, JSON.stringify(x)); }); await p.reload(); await expect(p.getByText("From the short list")).toBeVisible(); await expect(p.getByText("Bitcoin steady")).toBeVisible();
   await p.goto(HOME); await p.getByRole("button", { name: /^Channel breakout/ }).last().click(); await p.waitForURL(/\/s\/\?id=/); await expect(p.locator("#result .text-3xl")).toBeVisible({ timeout: 30_000 });
   await p.getByRole("navigation", { name: "Strategy stages" }).getByRole("button", { name: "Deploy" }).first().click(); await p.getByRole("switch", { name: "Prop firm guard" }).click(); await p.getByLabel("Account value at the start of today").fill("10450");
   await p.getByRole("button", { name: "Start paper trading" }).click(); await p.waitForURL(/\/live\/view/); await expect(p.getByText("Stopped for today by the prop firm guard")).toBeVisible({ timeout: 60_000 });
