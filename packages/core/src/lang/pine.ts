@@ -1,5 +1,6 @@
 /** Exports a strategy as TradingView Pine Script v6. */
 import type { Distance, Expr, StrategyAst } from "./ast";
+import { firstShare } from "../engine/position";
 import type { Session, Zone } from "../time";
 
 const TZ: Record<Zone, string> = { utc: "Etc/UTC", london: "Europe/London", newyork: "America/New_York", tokyo: "Asia/Tokyo" };
@@ -101,7 +102,8 @@ export function toPine(ast: StrategyAst): string {
   for (const s of sides) body.push(`${s}StopDist = ${dist(ast.stop!, s)}`);
   if (ast.trail) body.push(`trailDist = ${dist(ast.trail.dist, "long")}`);
 
-  body.push("", "var float risk = na", "var float stopPx = na", "var float targetPx = na", "var float best = na", "var int tradesToday = 0",
+  const takes = ast.legs.filter((l) => l.kind === "take"), adds = ast.legs.filter((l) => l.kind === "add"), w0 = firstShare(ast.legs);
+  body.push("", "var float risk = na", "var float stopPx = na", "var float targetPx = na", "var float best = na", "var int tradesToday = 0", ...(ast.legs.length ? ["var float firstPx = na", "var float firstQty = na"] : []), ...adds.map((_, i) => `var bool added${i + 1} = false`),
     'if timeframe.change("1D")', "    tradesToday := 0",
     `canEnter = strategy.position_size == 0 and inSession${ast.maxTradesPerDay ? ` and tradesToday < ${ast.maxTradesPerDay}` : ""}`);
   for (const s of sides) {
@@ -110,7 +112,8 @@ export function toPine(ast: StrategyAst): string {
       `    risk := ${s}StopDist`, `    stopPx := close ${dn} risk`,
       `    targetPx := ${ast.target ? `close ${up} (${dist(ast.target, s)})` : "na"}`,
       "    best := close", "    tradesToday += 1",
-      `    strategy.entry("${S}", strategy.${s}, qty = strategy.equity * ${ast.riskPct} / 100 / risk / syminfo.pointvalue)`);
+      ...(ast.legs.length ? ["    firstPx := close", `    firstQty := strategy.equity * ${ast.riskPct} / 100 / risk / syminfo.pointvalue * ${+w0.toFixed(6)}`, ...adds.map((_, i) => `    added${i + 1} := false`), `    strategy.entry("${S}", strategy.${s}, qty = firstQty)`]
+        : [`    strategy.entry("${S}", strategy.${s}, qty = strategy.equity * ${ast.riskPct} / 100 / risk / syminfo.pointvalue)`]));
   }
   for (const s of sides) {
     const S = s === "long" ? "Long" : "Short", long = s === "long";
@@ -119,19 +122,23 @@ export function toPine(ast: StrategyAst): string {
     const tight = long ? "max" : "min";
     if (ast.breakevenR !== undefined) body.push(`    if bestR >= ${ast.breakevenR}`, `        stopPx := math.${tight}(stopPx, entryPx)`);
     if (ast.trail) body.push(`    if bestR >= ${ast.trail.afterR}`, `        stopPx := math.${tight}(stopPx, best ${long ? "-" : "+"} trailDist)`);
+    adds.forEach((l, i) => body.push(`    if not added${i + 1}`, `        added${i + 1} := true`, `        strategy.entry("${S} add ${i + 1}", strategy.${s}, qty = firstQty * ${l.part}, ${l.atR > 0 ? "stop" : "limit"} = firstPx ${long ? "+" : "-"} risk * ${l.atR})`));
     const ex = ast[`exit${S}`] ? [`exit${S}`] : [];
     if (ast.maxBars) ex.push(`bar_index - strategy.opentrades.entry_bar_index(strategy.opentrades - 1) >= ${ast.maxBars - 1}`);
     if (ast.closeAtSessionEnd) ex.push("not inSession");
-    if (ex.length) body.push(`    if ${ex.join(" or ")}`, `        strategy.close("${S}")`);
+    if (ex.length) body.push(`    if ${ex.join(" or ")}`, adds.length ? "        strategy.close_all()" : `        strategy.close("${S}")`);
   }
   body.push("");
-  for (const s of sides) { const S = s === "long" ? "Long" : "Short"; body.push(`strategy.exit("${S} exit", "${S}", stop = stopPx, limit = targetPx)`); }
+  for (const s of sides) { const S = s === "long" ? "Long" : "Short"; takes.forEach((l, i) => body.push(`strategy.exit("${S} take ${i + 1}", "${S}", qty = firstQty * ${l.part}, stop = stopPx, limit = firstPx ${s === "long" ? "+" : "-"} risk * ${l.atR})`));
+    body.push(`strategy.exit("${S} exit", "${S}", stop = stopPx, limit = targetPx)`); adds.forEach((_, i) => body.push(`strategy.exit("${S} add ${i + 1} exit", "${S} add ${i + 1}", stop = stopPx, limit = targetPx)`)); }
+  if (adds.length) body.push("if strategy.position_size == 0 and strategy.position_size[1] != 0", ...sides.flatMap((s) => adds.map((_, i) => `    strategy.cancel("${s === "long" ? "Long" : "Short"} add ${i + 1}")`)));
 
   return [
     "//@version=6",
     "// Exported from Trading Pro. TradingView fills and sizes orders with its own rules and its own data,",
     "// so expect results close to, not identical to, the backtest in the app.",
-    `strategy(${JSON.stringify(ast.name)}, overlay = true, initial_capital = 10000, commission_type = strategy.commission.percent, commission_value = 0.02)`,
+    ...(ast.avoidNews ? ["// NOT EXPORTED: the news filter. TradingView scripts have no news calendar, so this version also trades around news."] : []),
+    `strategy(${JSON.stringify(ast.name)}, overlay = true, initial_capital = 10000, commission_type = strategy.commission.percent, commission_value = 0.02${adds.length ? `, pyramiding = ${adds.length + 1}` : ""})`,
     "", ...pre, ...(pre.length ? [""] : []), ...body, "",
   ].join("\n");
 }

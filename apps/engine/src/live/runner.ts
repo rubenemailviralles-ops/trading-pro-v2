@@ -6,20 +6,21 @@
  * Broker: the broker holds the stop and target, and the runner asks it what happened.
  */
 import {
-  EXIT_LABEL, checkRange, entrySignal, makeTrade, onBarClose, openPosition, seriesFromBars, sign, tfToMs, toR, tradingAllowed,
-  type Bar, type CompiledStrategy, type Evaluated, type ExitReason, type Position, type Side,
+  EXIT_LABEL, NEWS_TO, applyLeg, checkRange, closesAll, dueLeg, entrySignal, legWeight, makeTrade, onBarClose, openPosition, rebase, resultR, seriesFromBars, sign, tfToMs, toR, tradingAllowed,
+  type Bar, type CompiledStrategy, type Evaluated, type ExitReason, type LegPrice, type Position, type Side,
 } from "@tp/core";
-import type { Broker } from "../brokers/broker";
+import type { Broker, LegRequest } from "../brokers/broker";
 import type { Db, DeploymentRow, LiveTrade } from "../db";
 import { UncertainError } from "../http";
 import type { Notifier } from "../notify/notifier";
+import type { GroupView } from "./group";
 
 const DAY = 86_400_000;
 const RECOVER_AFTER = 10_000;
 
 export interface Snapshot {
   id: string; price: number | null; priceAt: number;
-  position: null | { side: Side; entry: number; entryTime: number; stop: number; stopKind: Position["stopKind"]; initialStop: number; target: number | null; qty: number; risk: number; r: number; mfeR: number; maeR: number; pnl: number };
+  position: null | { side: Side; entry: number; entryTime: number; stop: number; stopKind: Position["stopKind"]; initialStop: number; target: number | null; qty: number; risk: number; r: number; mfeR: number; maeR: number; pnl: number; legs?: { kind: "take" | "add"; part: number; price: number; done: boolean }[] };
   todayR: number; tradesToday: number; equity: number;
   health: "ok" | "waiting" | "retrying"; message: string; nextBarAt: number;
 }
@@ -27,6 +28,8 @@ export interface RunnerDeps {
   db: Pick<Db, "trades" | "saveDeployment" | "closeTrade">; notify: Pick<Notifier, "emit">; broker: Broker | null;
   bars: (from: number, to: number) => Promise<Bar[]>;
   now?: () => number;
+  /** Present when several markets share one account. */
+  group?: GroupView | null;
   onSnapshot?: (s: Snapshot) => void;
 }
 export interface HookSignal { action: "buy" | "sell" | "close" | "stop"; stop?: number; target?: number }
@@ -51,6 +54,7 @@ export class Runner {
     this.ms = tfToMs(d.tf);
     this.keep = Math.max(300, strategy?.warmup(d.tf) ?? 0) + 50;
     this.now = deps.now ?? Date.now;
+    if (strategy?.ast.avoidNews && this.now() > NEWS_TO - 30 * DAY) this.event("warning", `${d.name}: news calendar is running out`, "The built-in list of news dates ends on 31 December 2027. Update the app, or this strategy will stop avoiding news.");
   }
 
   /** Ticks, webhook signals and button presses all queue here, so two orders can never race each other. */
@@ -88,7 +92,7 @@ export class Runner {
     if (!this.closed.length) { this.message = "The feed has no bars for this symbol"; return; }
 
     // The broker is the authority on whether a real position still exists.
-    if (st.pos && this.deps.broker) await this.syncBroker();
+    if (st.pos && this.deps.broker) { await this.syncBroker(); await this.brokerLegs(now); }
 
     const fresh = this.closed.filter((b) => b.t > st.lastBar);
     if (fresh.length) {
@@ -100,8 +104,8 @@ export class Runner {
     // Price since the last closed bar. The bar's own high and low catch moves between polls.
     if (st.pos && !this.deps.broker && this.forming) {
       const isEntry = this.forming.t === st.pos.entryIdx * this.ms;
-      const x = isEntry ? checkRange(st.pos, this.price!, this.price!, this.price!, st.pos.entryIdx, true)
-        : checkRange(st.pos, this.forming.o, this.forming.h, this.forming.l, Math.floor(this.forming.t / this.ms), false);
+      const x = isEntry ? this.range(st.pos, this.price!, this.price!, this.price!, st.pos.entryIdx, true, now)
+        : this.range(st.pos, this.forming.o, this.forming.h, this.forming.l, Math.floor(this.forming.t / this.ms), false, now);
       if (x) this.finish(x.slips ? this.slip(x.price, st.pos.side, false) : x.price, x.reason, now);
     } else if (st.pos && this.price !== null) this.track(st.pos, this.price);
   }
@@ -127,12 +131,12 @@ export class Runner {
     st.lastBar = bar.t;
     let ruleExit = false;
     if (st.pos && idx >= st.pos.entryIdx) {
-      const x = checkRange(st.pos, bar.o, bar.h, bar.l, idx, idx === st.pos.entryIdx);
+      const x = this.range(st.pos, bar.o, bar.h, bar.l, idx, idx === st.pos.entryIdx, Math.min(now, bar.t + this.ms));
       if (x && !this.deps.broker) {
         this.finish(x.slips ? this.slip(x.price, st.pos.side, false) : x.price, x.reason, Math.min(now, bar.t + this.ms), x.ambiguous);
       } else if (this.strategy && ev) {
         const { exit, stopMoved } = onBarClose(st.pos, ev, i, idx, this.strategy.ast);
-        if (exit) { await this.exit(exit, exit === "session" ? bar.c : undefined); ruleExit = true; }
+        if (exit) { await this.exit(exit, exit === "session" || exit === "news" ? bar.c : undefined); ruleExit = true; }
         else if (stopMoved) await this.pushStop();
       }
     }
@@ -146,10 +150,70 @@ export class Runner {
     await this.enter(ev, i, side, now);
   }
 
+  /** checkRange, plus the bookkeeping for simulated partials and adds. With a broker those are real orders, sent by brokerLegs. */
+  private range(p: Position, o: number, h: number, l: number, idx: number, isEntry: boolean, time: number) {
+    const st = this.d.state, had = p.scale?.fills.length ?? 0;
+    const priceOf: LegPrice = this.deps.broker ? null : (leg, level) => this.slip(level, p.side, leg.kind === "add");
+    const x = checkRange(p, o, h, l, idx, isEntry, priceOf, time);
+    if (p.scale && p.scale.fills.length > had) {
+      st.qty = p.scale.size * st.unit!;
+      this.save();
+      for (const f of p.scale.fills.slice(had)) this.legEvent(f.kind, f.part, f.price);
+    }
+    return x;
+  }
+  private legEvent(kind: "take" | "add", part: number, price: number): void {
+    const p = this.d.state.pos!, pct = `${Math.round(part * 100)}%`;
+    this.event("stop", `${this.d.name}: ${kind === "take" ? `took ${pct} off` : `added ${pct}`}`, `At ${fmt(price)} on ${this.d.symbol} (${rText(toR(p, price))}). ${rText(p.scale!.banked)} banked so far.`);
+  }
+  private legRequest(): LegRequest {
+    const { pos, leg } = this.d.state;
+    return { kind: leg!.kind, side: pos!.side, qty: leg!.qty, stop: pos!.stop, target: pos!.target, clientId: leg!.clientId, before: leg!.before };
+  }
+  /** Sends partial profits and adds to the broker when price reaches them, one confirmed order at a time. */
+  private async brokerLegs(now: number): Promise<void> {
+    const st = this.d.state, broker = this.deps.broker!;
+    if (!st.pos?.scale || !broker.leg || this.price === null) return;
+    if (st.leg) {
+      const r = await broker.recoverLeg!(st.ref!, this.legRequest());
+      if (r) this.legDone(r, now);
+      else if (now - st.leg.at > RECOVER_AFTER) { st.leg = null; this.save(); }
+      else return;
+    }
+    for (let leg = dueLeg(st.pos, this.price); leg; leg = dueLeg(st.pos, this.price)) {
+      if (closesAll(st.pos, leg)) { await this.exit("target"); return; }
+      st.seq++;
+      // Written down before it leaves, like an entry, so a lost reply is looked up and never sent twice.
+      st.leg = { kind: leg.kind, atR: leg.atR, clientId: `tp-${this.d.id.slice(0, 12)}-${st.seq}`, at: now, before: st.qty, qty: legWeight(st.pos, leg) * st.unit! };
+      this.save();
+      try { this.legDone(await broker.leg(st.ref!, this.legRequest()), now); }
+      catch (e) {
+        const what = leg.kind === "take" ? "partial profit" : "add";
+        if (e instanceof UncertainError) { this.event("warning", `${this.d.name}: ${what} not confirmed`, "The broker's reply was lost. Checking what happened before doing anything else."); return; }
+        st.leg = null; leg.done = true; this.save();
+        await this.syncBroker();
+        if (st.pos) this.event("warning", `${this.d.name}: ${what} failed`, `${(e as Error).message} The rest of the trade continues with its stop in place.`);
+        return;
+      }
+    }
+  }
+  private legDone(r: { ref: Record<string, string>; price: number | null; qty: number }, now: number): void {
+    const st = this.d.state, p = st.pos!, k = st.leg!, leg = p.scale!.legs.find((l) => !l.done && l.kind === k.kind && l.atR === k.atR);
+    st.leg = null; st.ref = r.ref;
+    if (leg && !(r.qty > 0)) { leg.done = true; this.event("info", `${this.d.name}: ${k.kind === "take" ? "partial profit" : "add"} skipped`, "It is smaller than the broker's minimum size."); }
+    else if (leg) {
+      const price = r.price ?? leg.price;
+      st.qty += k.kind === "take" ? -r.qty : r.qty;
+      applyLeg(p, leg, price, Math.floor(now / this.ms), now, r.qty / st.unit!);
+      this.legEvent(k.kind, p.scale!.fills.at(-1)!.part, price);
+    }
+    this.save();
+  }
+
   private today(now: number): { r: number; n: number } {
     const day = Math.floor(now / DAY), all = this.deps.db.trades(this.d.id);
     const n = all.filter((t) => Math.floor(t.entryTime / DAY) === day).length + (this.d.state.pos && Math.floor(this.d.state.pos.entryTime / DAY) === day ? 1 : 0);
-    return { r: all.filter((t) => Math.floor(t.exitTime / DAY) === day).reduce((a, t) => a + t.r, 0), n };
+    return { r: this.deps.group ? this.deps.group.todayR(now) : all.filter((t) => Math.floor(t.exitTime / DAY) === day).reduce((a, t) => a + t.r, 0), n };
   }
   private blocked(now: number): boolean {
     const { r, n } = this.today(now), max = this.strategy?.ast.maxTradesPerDay;
@@ -168,19 +232,24 @@ export class Runner {
 
   private async enter(ev: Evaluated, i: number, side: Side, now: number): Promise<void> {
     if (this.price === null) return;
+    const { group } = this.deps;
+    if (group && !group.claim()) { this.event("info", `${this.d.name}: signal skipped`, `A ${side} signal on ${this.d.symbol}, but ${this.d.group!.maxOpen} ${this.d.group!.maxOpen === 1 ? "trade is" : "trades are"} already open in this group.`); return; }
+    try { await this.enterNow(ev, i, side, now, this.price); } finally { group?.release(); }
+  }
+  private async enterNow(ev: Evaluated, i: number, side: Side, now: number, price: number): Promise<void> {
     const st = this.d.state, { broker } = this.deps;
-    const quote = broker ? this.price : this.slip(this.price, side, true);
+    const quote = broker ? price : this.slip(price, side, true);
     const o = openPosition(ev, side, i, quote, now, Math.floor(now / this.ms));
     if (!o.ok) { this.event("warning", `${this.d.name}: signal skipped`, `${o.why}.`); return; }
     const pos = o.pos;
     if (!broker) {
-      const qty = (st.equity * this.d.riskPct) / 100 / pos.risk;
-      this.opened(pos, qty, null);
+      const unit = ((this.deps.group?.equity() ?? st.equity) * this.d.riskPct) / 100 / pos.risk;
+      this.opened(pos, unit * (pos.scale?.unit ?? 1), null);
       return;
     }
     const { equity } = await broker.account();
     st.equity = equity;
-    const qty = await broker.size(this.d.symbol, (equity * this.d.riskPct) / 100, pos.risk, quote);
+    const qty = await broker.size(this.d.symbol, ((equity * this.d.riskPct) / 100) * (pos.scale?.unit ?? 1), pos.risk, quote);
     if (!(qty > 0)) { this.event("warning", `${this.d.name}: signal skipped`, `Risking ${this.d.riskPct}% is less than the smallest size the broker accepts for this stop.`); return; }
     // Written down before the order leaves, so a crash or lost reply can be reconciled instead of repeated.
     st.seq++;
@@ -206,14 +275,11 @@ export class Runner {
   }
   /** Rebases the planned position on the real fill. Stop and target stay where the broker has them; 1R is re-measured. */
   private adopt(pos: Position, f: { ref: Record<string, string>; price: number; qty: number }): void {
-    const risk = (f.price - pos.initialStop) * sign(pos.side);
-    // A fill beyond the stop is about to be stopped out; keep the planned R so the loss is still measurable.
-    const real: Position = { ...pos, entry: f.price, risk: risk > 0 ? risk : pos.risk, mfePrice: f.price, maePrice: f.price };
-    this.opened(real, f.qty, f.ref);
+    this.opened(rebase(pos, f.price), f.qty, f.ref);
   }
   private opened(pos: Position, qty: number, ref: Record<string, string> | null): void {
     const st = this.d.state;
-    st.pos = pos; st.qty = qty; st.ref = ref; st.pending = null;
+    st.pos = pos; st.qty = qty; st.unit = qty / (pos.scale?.unit ?? 1); st.leg = null; st.ref = ref; st.pending = null;
     if (!this.deps.broker) st.seq++;
     this.save();
     this.event("opened", `${this.d.name}: ${pos.side} ${this.d.symbol}`, `Entry ${fmt(pos.entry)}, stop ${fmt(pos.stop)}, ${pos.target === null ? "no target" : `target ${fmt(pos.target)}`}.`);
@@ -250,6 +316,7 @@ export class Runner {
     const d = sign(p.side);
     if ((price - p.mfePrice) * d > 0) p.mfePrice = price;
     if ((price - p.maePrice) * d < 0) p.maePrice = price;
+    if (p.scale) { const r = resultR(p, price); p.scale.hi = Math.max(p.scale.hi, r); p.scale.lo = Math.min(p.scale.lo, r); }
   }
   private async syncBroker(): Promise<void> {
     const st = this.d.state;
@@ -265,9 +332,9 @@ export class Runner {
     const st = this.d.state, p = st.pos!;
     this.track(p, price);
     const t = makeTrade(p, this.deps.db.trades(this.d.id).length + 1, Math.max(p.entryIdx, Math.floor(time / this.ms)), time, price, reason, ambiguous, this.d.costs.commissionBps);
-    const live: LiveTrade = { ...t, deploymentId: this.d.id, qty: st.qty, pnl: t.r * p.risk * st.qty };
+    const live: LiveTrade = { ...t, deploymentId: this.d.id, qty: st.qty, pnl: t.r * p.risk * (st.unit ?? st.qty) };
     if (!this.deps.broker) st.equity += live.pnl;
-    st.pos = null; st.ref = null; st.qty = 0;
+    st.pos = null; st.ref = null; st.qty = 0; st.unit = 0; st.leg = null;
     this.deps.db.closeTrade(this.d, live);
     const word = t.r > 0.05 ? "won" : t.r < -0.05 ? "lost" : "flat";
     this.event("closed", `${this.d.name}: ${word} ${rText(t.r)}`, `${EXIT_LABEL[reason]} at ${fmt(price)} on ${this.d.symbol}. Best open profit was ${rText(t.mfeR)}.`, t.r);
@@ -308,6 +375,7 @@ export class Runner {
   flatten(): Promise<void> {
     return this.exclusive(async () => {
       if (this.d.state.pending) await this.resolvePending(this.now());
+      if (this.d.state.leg && this.deps.broker) { this.price ??= this.d.state.pos?.entry ?? null; await this.brokerLegs(this.now()); }
       if (this.d.state.pending) throw new Error("An order is still being confirmed with the broker. Try again in a few seconds");
       await this.exit("manual"); this.publish();
     });
@@ -322,7 +390,8 @@ export class Runner {
       id: this.d.id, price: px, priceAt: this.priceAt,
       position: p && {
         side: p.side, entry: p.entry, entryTime: p.entryTime, stop: p.stop, stopKind: p.stopKind, initialStop: p.initialStop, target: p.target, qty: st.qty, risk: p.risk,
-        r: px === null ? 0 : toR(p, px), mfeR: Math.max(0, toR(p, p.mfePrice)), maeR: Math.min(0, toR(p, p.maePrice)), pnl: px === null ? 0 : (px - p.entry) * sign(p.side) * st.qty,
+        r: px === null ? 0 : resultR(p, px), mfeR: p.scale ? p.scale.hi : Math.max(0, toR(p, p.mfePrice)), maeR: p.scale ? p.scale.lo : Math.min(0, toR(p, p.maePrice)), pnl: px === null ? 0 : resultR(p, px) * p.risk * (st.unit ?? st.qty),
+        ...(p.scale && { legs: p.scale.legs.map(({ kind, part, price, done }) => ({ kind, part, price, done })) }),
       },
       todayR: t.r, tradesToday: t.n, equity: st.equity,
       health: this.fails ? "retrying" : this.closed.length ? "ok" : "waiting",

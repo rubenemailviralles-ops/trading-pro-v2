@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { expect, test } from "vitest";
 import { compile } from "@tp/core";
 import { translateWithAi } from "../src/ai";
+import { bitstampFeed } from "../src/data/feeds";
+import { DataService } from "../src/data/service";
 import { Db } from "../src/db";
 import type { Fetch } from "../src/http";
 import { Notifier, channelInput } from "../src/notify/notifier";
@@ -39,4 +41,16 @@ test("photos and drawn trades are sent to Claude, and unreadable photos are neve
   const t = await translateWithAi("", "k", "m", async (_u, i) => { sent = JSON.parse(String(i!.body)); return reply('{"script":"long when close > ema(20)\\nstop 1%"}'); }, ["data:image/jpeg;base64,AAAA", "data:image/jpeg;base64,BBBB"], ["RSI crosses back through 30 (8 of 9 drawn trades)"]);
   const c = sent!.messages[0].content; expect(t.by).toBe("ai"); expect(c.map((x) => x.type)).toEqual(["image", "image", "text"]); expect(c[1].source).toMatchObject({ data: "BBBB", media_type: "image/jpeg" }); expect(c[2].text).toMatch(/8 of 9 drawn/);
   await expect(translateWithAi("", "k", "m", async () => reply("no"), ["data:image/jpeg;base64,AAAA"])).rejects.toThrow(/did not compile/);
+});
+test("Bitstamp history: whole pages, no invented bars, retries when busy, cached afterwards", async () => {
+  const ms = 900_000, to = Math.floor(Date.now() / ms) * ms - 60 * 86_400_000, from = to - 3000 * ms; let calls = 0;
+  const f = (async (u: string | URL | Request) => {
+    const q = new URL(String(u)).searchParams, a = Number(q.get("start")), b = Number(q.get("end")); calls++;
+    if (calls === 2) return new Response(JSON.stringify({ message: "slow down" }), { status: 429 });
+    const ohlc = []; for (let t = a; t <= b; t += 900) ohlc.push({ timestamp: String(t), open: "1", high: "2", low: "0.5", close: "1.5", volume: (t / 900) % 10 === 0 ? "0.0" : "3" });
+    expect(ohlc.length).toBeLessThanOrEqual(1000); return new Response(JSON.stringify({ data: { ohlc } }));
+  }) as typeof fetch;
+  const d = new DataService({ bitstamp: bitstampFeed(f) }, mkdtempSync(join(tmpdir(), "tp-")), 1), bars = await d.history("bitstamp", "BTCUSD", "15m", from, to);
+  const want = Array.from({ length: 3000 }, (_, i) => from + i * ms).filter((t) => (t / ms) % 10 !== 0); expect(bars.map((b) => b.t)).toEqual(want);
+  const n = calls; expect(await d.history("bitstamp", "BTCUSD", "15m", from, to)).toHaveLength(want.length); expect(calls - n).toBeLessThanOrEqual(3);
 });

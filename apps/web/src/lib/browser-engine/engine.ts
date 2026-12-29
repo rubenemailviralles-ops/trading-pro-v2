@@ -3,8 +3,10 @@
  * live Runner, but stores everything in this browser and only ever trades on paper. There is
  * deliberately no broker code here and nowhere to put a key.
  */
-import { DEMO_SYMBOLS, compile, tfToMs, translate, type Bar, type Costs, type Timeframe } from "@tp/core";
+import { BINANCE_MARKETS, BINANCE_NOTE, BITSTAMP_MARKETS, BITSTAMP_NOTE, DEMO_SYMBOLS, realTrades, compile, tfToMs, translate, type Bar, type BitstampRow, type Costs, type Timeframe } from "@tp/core";
+import { groupView } from "@tp/engine/group";
 import { Runner, type Snapshot } from "@tp/engine/runner";
+import { barStore } from "../idb";
 import type { DeploymentRow, EventRow, LiveTrade, StrategyRow, VersionRow } from "@tp/engine/types";
 
 class HttpError extends Error { constructor(message: string, readonly status = 400) { super(message); } }
@@ -71,9 +73,42 @@ async function binance(symbol: string, tf: Timeframe, from: number, to: number):
   rows.forEach((r, i) => { for (let c = 0; c < 6; c++) a[c * n + i] = Number(r[c]); });
   return a;
 }
+/** Finished pages never change, so they are kept on this device and downloaded once. */
+async function bitstamp(symbol: string, tf: Timeframe, from: number, to: number): Promise<Float64Array> {
+  const ms = tfToMs(tf), page = 1000 * ms, starts: number[] = [];
+  for (let t = Math.floor(from / page) * page; t < to; t += page) starts.push(t);
+  const parts: Float64Array[] = new Array(starts.length), live = to - from < page;
+  let next = 0;
+  await Promise.all(Array.from({ length: 5 }, async () => {
+    while (next < starts.length) {
+      const k = next++, start = starts[k], end = start + page, settled = end < Date.now() - 3_600_000, key = `bitstamp|${symbol}|${tf}|${start}`;
+      const saved = settled ? await barStore.get(key).catch(() => undefined) : undefined;
+      if (saved) { parts[k] = saved; continue; }
+      const q = new URLSearchParams({ step: String(ms / 1000), limit: "1000", start: String(Math.ceil((live ? Math.max(from, start) : start) / 1000)), end: String(Math.floor((Math.min(end, Date.now()) - 1) / 1000)) });
+      let r: Response | null = null;
+      for (let go = 1; ; go++) {
+        try { r = await fetch(`https://www.bitstamp.net/api/v2/ohlc/${encodeURIComponent(symbol.toLowerCase())}/?${q}`, { signal: AbortSignal.timeout(20_000) }); if (r.ok || (r.status < 500 && r.status !== 429)) break; } catch { r = null; }
+        if (go >= 4) break;
+        await new Promise((ok) => setTimeout(ok, 500 * 2 ** go));
+      }
+      if (!r) throw new HttpError("Bitstamp can't be reached from this browser. Link your server to use it, or pick Binance", 502);
+      if (!r.ok) throw new HttpError(r.status === 404 ? `Bitstamp has no market called ${symbol}` : `Bitstamp refused the request (${r.status})`, 502);
+      const rows = realTrades(((await r.json()) as { data: { ohlc: BitstampRow[] } }).data.ohlc), a = new Float64Array(rows.length * 6);
+      rows.forEach((b, i) => a.set([b.t, b.o, b.h, b.l, b.c, b.v], i * 6));
+      parts[k] = a;
+      if (settled) void barStore.put(key, a).catch(() => {});
+    }
+  }));
+  const rows: number[] = [];
+  parts.forEach((a, p) => { for (let i = 0; i < a.length; i += 6) if (a[i] >= from && a[i] < to) rows.push(p, i); });
+  const n = rows.length / 2, out = new Float64Array(n * 6);
+  for (let i = 0; i < n; i++) for (let c = 0; c < 6; c++) out[c * n + i] = parts[rows[i * 2]][rows[i * 2 + 1] + c];
+  return out;
+}
 function columns(source: string, symbol: string, tf: Timeframe, from: number, to: number): Promise<Float64Array> {
   if (source === "demo") return demo(symbol, tf, from, Math.min(to, Date.now()));
   if (source === "binance") return binance(symbol.toUpperCase(), tf, from, to);
+  if (source === "bitstamp") return bitstamp(symbol.toUpperCase(), tf, from, to);
   throw new HttpError("That data source needs the server version");
 }
 async function bars(source: string, symbol: string, tf: Timeframe, from: number, to: number): Promise<Bar[]> {
@@ -104,7 +139,7 @@ function lead(): void {
 function launch(d: DeploymentRow): void {
   const c = compile(d.script);
   if (!c.ok) return;
-  const r = new Runner(d, c.strategy, { db, notify, broker: null, bars: (from, to) => bars(d.source, d.symbol, d.tf, from, to), onSnapshot: (s) => listeners.forEach((l) => l.snapshot(s)) });
+  const r = new Runner(d, c.strategy, { db, notify, broker: null, group: groupView(db, d), bars: (from, to) => bars(d.source, d.symbol, d.tf, from, to), onSnapshot: (s) => listeners.forEach((l) => l.snapshot(s)) });
   runners.set(d.id, r);
   const ms = tfToMs(d.tf), every = d.source === "demo" ? 1000 : 5000;
   const loop = async () => { await r.tick(); if (runners.get(d.id) !== r) return; const now = Date.now(); setTimeout(() => void loop(), Math.min(every, (Math.floor(now / ms) + 1) * ms + 400 - now)); };
@@ -129,7 +164,8 @@ async function route(method: string, url: string, body: unknown): Promise<unknow
     case "GET status": return { ok: true, allowLive: false, ai: false, publicUrl: "" };
     case "GET sources": return [
       { id: "demo", label: "Simulated markets", needsKey: false, connected: true, note: "Random prices for learning the app. Results say nothing about real markets.", symbols: Object.entries(DEMO_SYMBOLS).map(([i, s]) => ({ id: i, label: s.label })) },
-      { id: "binance", label: "Binance futures", needsKey: false, connected: true, note: "Real crypto prices, straight from Binance to this browser. Any USD-M perpetual symbol works.", symbols: ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "DOGEUSDT"].map((i) => ({ id: i, label: i.replace("USDT", " / USDT") })) },
+      { id: "bitstamp", label: "Bitstamp, 10+ years", needsKey: false, connected: true, note: BITSTAMP_NOTE, symbols: BITSTAMP_MARKETS },
+      { id: "binance", label: "Binance futures", needsKey: false, connected: true, note: BINANCE_NOTE, symbols: BINANCE_MARKETS },
     ];
     case "GET bars": return history(q.get("source")!, q.get("symbol")!, q.get("tf") as Timeframe, Number(q.get("from")), Number(q.get("to")));
     case "POST translate": return translate((body as { text: string }).text);
@@ -169,11 +205,18 @@ async function route(method: string, url: string, body: unknown): Promise<unknow
         return { failed };
       }
       if (!leader) throw new HttpError("Paper trading is running in another tab. Use that one, or close it", 409);
-      const x = body as { strategyId?: string; name: string; script: string; mode: string; source: string; symbol: string; tf: Timeframe; costs: Costs; connectionId: string | null; riskPct: number; maxDailyLossR: number; startEquity: number; expected?: DeploymentRow["expected"] };
+      if (id === "together") {
+        const b = body as { markets: { symbol: string; costs: Costs; expected?: DeploymentRow["expected"] }[]; maxOpen: number }, group = { id: crypto.randomUUID(), maxOpen: b.maxOpen }, out: unknown[] = [];
+        if (b.markets.length < 2) throw new HttpError("Pick at least two markets");
+        for (const m of b.markets) out.push(await route("POST", "/deployments", { ...(body as object), ...m, group }));
+        return out;
+      }
+      const x = body as { group?: DeploymentRow["group"]; strategyId?: string; name: string; script: string; mode: string; source: string; symbol: string; tf: Timeframe; costs: Costs; connectionId: string | null; riskPct: number; maxDailyLossR: number; startEquity: number; expected?: DeploymentRow["expected"] };
       if (x.connectionId || x.mode !== "script") throw new HttpError("Broker trading and alerts need the server version", 403);
       const c = compile(x.script);
       if (!c.ok) throw new HttpError(`Line ${c.errors[0].line}: ${c.errors[0].message}`);
       const now = Date.now(), d: DeploymentRow = {
+        group: x.group ?? null,
         id: crypto.randomUUID(), strategyId: x.strategyId ?? null, name: x.name, script: x.script, mode: "script", hookToken: null, source: x.source, symbol: x.symbol, tf: x.tf, costs: x.costs, connectionId: null, env: "paper",
         riskPct: x.riskPct, maxDailyLossR: x.maxDailyLossR, expected: x.expected ?? null, status: "running", startedAt: now, startEquity: x.startEquity, state: { pos: null, qty: 0, ref: null, pending: null, lastBar: 0, equity: x.startEquity, seq: 0 },
       };

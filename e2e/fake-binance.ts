@@ -6,12 +6,18 @@ import { DEMO_SYMBOLS, DemoMarket, type Timeframe } from "@tp/core";
 const SECRET = "e2e-secret", KEY = "e2e-key-1234", market = new DemoMarket(DEMO_SYMBOLS["SIM-BTCUSD"]);
 let position = 0, algoId = 100;
 const algos = new Map<string, Record<string, string>>(), orders: Record<string, string>[] = [];
+const other = new DemoMarket(DEMO_SYMBOLS["SIM-XAUUSD"]);
 const last = () => { const n = Date.now(); return market.bars("1m", n - 180_000, n).at(-1)!.c; };
 
 createServer((req, res) => {
   const url = new URL(req.url!, "http://x"), q = Object.fromEntries(url.searchParams), p = url.pathname, send = (b: unknown, status = 200) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(b)); };
   if (p === "/health") return send({});
   if (p === "/state") return send({ position, algos: [...algos.values()], orders });
+  // Bitstamp's candle format, including the zero-volume repeats it sends when nobody traded. Test data only.
+  if (p.startsWith("/api/v2/ohlc/")) {
+    const step = Number(q.step) * 1000, tf = Object.entries({ "1m": 6e4, "5m": 3e5, "15m": 9e5, "30m": 18e5, "1h": 36e5, "4h": 144e5, "1d": 864e5 }).find(([, v]) => v === step)![0] as Timeframe, m = p.includes("btc") ? market : other;
+    return send({ data: { ohlc: m.bars(tf, Number(q.start) * 1000, Math.min(Number(q.end) * 1000 + 1, Date.now())).filter((x) => x.t >= Number(q.start) * 1000).slice(0, Number(q.limit)).map((b) => ({ timestamp: String(b.t / 1000), open: String(b.o), high: String(b.h), low: String(b.l), close: String(b.c), volume: String(b.v) })) } });
+  }
   if (p === "/fapi/v1/klines") { const b = market.bars(q.interval as Timeframe, Number(q.startTime), Math.min(Number(q.endTime) + 1, Date.now())).filter((x) => x.t >= Number(q.startTime)).slice(0, Number(q.limit)); return send(b.map((x) => [x.t, ...[x.o, x.h, x.l, x.c, x.v].map(String)])); }
   if (p === "/fapi/v1/exchangeInfo") return send({ symbols: [{ symbol: "BTCUSDT", filters: [{ filterType: "PRICE_FILTER", tickSize: "0.10" }, { filterType: "LOT_SIZE", stepSize: "0.001", minQty: "0.001" }, { filterType: "MIN_NOTIONAL", notional: "100" }] }] });
   // Everything below is private.

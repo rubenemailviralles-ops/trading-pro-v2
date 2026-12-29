@@ -15,6 +15,10 @@ stop DISTANCE | stop 1.5% | stop at PRICE | stop long at PRICE and, on its own l
 target 3R | target 2% | target DISTANCE | target long at PRICE
 trail DISTANCE after 1R | trail 1.5% | trail 1R after 2R
 breakeven at 1R
+take 50% at 1R                         partial profit: share of the first entry, level in R from the entry. Up to four lines
+add 50% at 1R | add 50% at -0.5R       add to the trade. The first entry is made smaller so the whole trade still risks 1R
+avoid news 30 minutes                  no entries that close to Fed decisions, US jobs or US inflation releases
+close before news                      also closes open trades before them (needs the avoid news line)
 exit after 20 bars
 session asia, london, newyork          only enter in these sessions
 between 09:30 and 16:00 newyork        zones: utc, london, newyork, tokyo

@@ -8,7 +8,7 @@ import { defineConfig } from "@playwright/test";
  *   NEXT_PUBLIC_BASE_PATH=/trading-pro-v2 npm run build:static && npm run build
  */
 process.env.E2E_LINK_DATA ??= mkdtempSync(join(tmpdir(), "tp-link-"));
-const env = { DATA_DIR: process.env.E2E_LINK_DATA, ENGINE_PORT: "4200", WEB_PORT: "3100", WEB_HOST: "127.0.0.1", APP_PASSWORD: "a-long-test-password", APP_ORIGINS: "http://localhost:4400", ALLOW_LIVE_TRADING: "false", ANTHROPIC_API_KEY: "", ENGINE_TOKEN: "", MASTER_KEY: "", BINANCE_LIVE_URL: "http://127.0.0.1:4300", BINANCE_TEST_URL: "http://127.0.0.1:4300" };
+const env = { DATA_DIR: process.env.E2E_LINK_DATA, ENGINE_PORT: "4200", WEB_PORT: "3100", WEB_HOST: "127.0.0.1", APP_PASSWORD: "a-long-test-password", APP_ORIGINS: "http://localhost:4400", ALLOW_LIVE_TRADING: "false", ANTHROPIC_API_KEY: "", ENGINE_TOKEN: "", MASTER_KEY: "", BITSTAMP_URL: "http://127.0.0.1:4300", BINANCE_LIVE_URL: "http://127.0.0.1:4300", BINANCE_TEST_URL: "http://127.0.0.1:4300" };
 export default defineConfig({
   testDir: "e2e", testMatch: /pages\.spec/, timeout: 240_000, workers: 1, reporter: "list",
   use: { baseURL: "http://localhost:4400", viewport: { width: 1440, height: 900 }, launchOptions: { executablePath: process.env.PW_CHROME, args: ["--no-proxy-server"] } },

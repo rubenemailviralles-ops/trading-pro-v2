@@ -20,7 +20,7 @@ export function MarketPicker() {
       <div className="space-y-4">
         <Field label="Market"><Button className="w-full justify-between" onClick={() => { setSheet(false); setOpen(true); }}>{m.symbol}<span className="text-ink2">Change</span></Button></Field>
         <div><span className="mb-1 block text-sm text-ink2">Timeframe</span><div className="no-bar -mx-5 overflow-x-auto px-5"><Segmented label="Timeframe" value={m.tf} onChange={(tf) => m.source !== "csv" && setMarket({ tf })} options={TIMEFRAMES.map((t) => ({ value: t, label: t }))} /></div></div>
-        {m.source !== "csv" && <div><span className="mb-1 block text-sm text-ink2">History</span><div className="no-bar -mx-5 overflow-x-auto px-5"><Segmented label="History" value={m.period} onChange={(period) => setMarket({ period })} options={(Object.keys(PERIOD_LABEL) as Period[]).filter((p) => periodAllowed(m.tf, p)).map((p) => ({ value: p, label: PERIOD_LABEL[p] }))} /></div></div>}
+        {m.source !== "csv" && <div><span className="mb-1 block text-sm text-ink2">History</span><div className="no-bar -mx-5 overflow-x-auto px-5"><Segmented label="History" value={m.period} onChange={(period) => setMarket({ period })} options={(Object.keys(PERIOD_LABEL) as Period[]).filter((p) => periodAllowed(m.tf, p, m.source)).map((p) => ({ value: p, label: PERIOD_LABEL[p] }))} /></div></div>}
         <div className="grid grid-cols-2 gap-3"><Num label="Commission, bp" value={costs.commissionBps} onChange={(commissionBps) => edit({ costs: { ...costs, commissionBps } })} /><Num label="Slippage, bp" value={costs.slippageBps} onChange={(slippageBps) => edit({ costs: { ...costs, slippageBps } })} /></div>
         <p className="text-xs text-ink3">Per side, in basis points of price. 1 bp is 0.01%.</p>
         <Button variant="primary" className="w-full" onClick={() => setSheet(false)}>Done</Button>
@@ -30,7 +30,7 @@ export function MarketPicker() {
     <div className="hidden flex-wrap items-center gap-1.5 md:flex short:hidden!">
       <Button onClick={() => setOpen(true)} className="font-medium">{m.symbol}</Button>
       <Select label="Timeframe" value={m.tf} disabled={m.source === "csv"} onChange={(tf: Timeframe) => setMarket({ tf })} options={TIMEFRAMES.map((t) => ({ value: t, label: t }))} />
-      {m.source !== "csv" && <Select label="History" value={m.period} onChange={(period: Period) => setMarket({ period })} options={(Object.keys(PERIOD_LABEL) as Period[]).map((p) => ({ value: p, label: PERIOD_LABEL[p], disabled: !periodAllowed(m.tf, p) }))} />}
+      {m.source !== "csv" && <Select label="History" value={m.period} onChange={(period: Period) => setMarket({ period })} options={(Object.keys(PERIOD_LABEL) as Period[]).map((p) => ({ value: p, label: PERIOD_LABEL[p], disabled: !periodAllowed(m.tf, p, m.source) }))} />}
       <Popover align="start" className="w-72 space-y-3" trigger={<Button variant="ghost">Costs</Button>}>
         <p className="text-sm text-ink2">Charged on every trade. Set these to what your broker really costs: small edges often disappear here.</p>
         <Num label="Commission per side" value={costs.commissionBps} onChange={(commissionBps) => edit({ costs: { ...costs, commissionBps } })} />

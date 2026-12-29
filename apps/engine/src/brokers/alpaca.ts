@@ -6,6 +6,9 @@ const DEAD = ["canceled", "expired", "rejected", "replaced", "done_for_day"];
 
 /** Alpaca US equities. Entry, stop and target go in as one bracket (or OTO when there is no target). */
 export class AlpacaBroker implements Broker {
+  // Alpaca reserves the shares held by the resting stop, so changing size would mean cancelling it first and being unprotected.
+  leg = null;
+  recoverLeg = null;
   private base: string;
   constructor(private c: { env: "practice" | "live"; keyId: string; secret: string }, private f: Fetch = fetch, private pollMs = 500) {
     this.base = c.env === "live" ? "https://api.alpaca.markets" : "https://paper-api.alpaca.markets";

@@ -1,17 +1,16 @@
 "use client";
-import { useQuery } from "@tanstack/react-query";
-import { CHALLENGES, defaultCosts, gridStats, monteCarlo, simulateChallenge, suggestRange, tunables, walkForward, withValues, type ChallengeRules, type GridRun, type GridStats, type Tunable } from "@tp/core";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { CHALLENGES, gridStats, monteCarlo, simulateChallenge, suggestRange, tunables, walkForward, withValues, type ChallengeRules, type GridRun, type GridStats, type Tunable } from "@tp/core";
+import { useMemo, useState } from "react";
 import { toast } from "sonner";
-import { api } from "@/lib/api";
 import { cn, fmtInt, fmtNum, fmtPct, fmtR, fmtTime, tone } from "@/lib/format";
-import { runMany } from "@/lib/pool";
 import { START_EQUITY, usePrefs, useWorkspace } from "@/lib/store";
 import { niceTicks, useWidth } from "./analytics/equity";
 import { Panel } from "./analytics/charts";
+import { SeveralMarkets } from "./several-markets";
+import { Progress, useSweep } from "./sweep";
 import { Button, Field, Input, Notice, Segmented, Select, SimulatedNote } from "./ui";
 
-const TABS = [["settings", "Settings"], ["markets", "Other markets"], ["luck", "Luck"], ["prop", "Prop challenge"]] as const;
+const TABS = [["settings", "Settings"], ["markets", "Several markets"], ["luck", "Luck"], ["prop", "Prop challenge"]] as const;
 type Tab = (typeof TABS)[number][0];
 
 /** Four ways to try to break a strategy before real money does. */
@@ -22,23 +21,10 @@ export function Stress({ onApplied }: { onApplied: () => void }) {
     <div className="mx-auto max-w-6xl">
       <div className="no-bar sticky top-0 z-20 overflow-x-auto border-b bg-bg px-4 py-2.5"><Segmented label="Test" value={tab} onChange={setTab} options={TABS.map(([value, label]) => ({ value, label }))} /></div>
       {demo && <SimulatedNote className="mx-4 mt-4 sm:mx-5" />}
-      {tab === "settings" ? <Settings onApplied={onApplied} /> : tab === "markets" ? <Markets /> : tab === "luck" ? <Luck /> : <Prop />}
+      {tab === "settings" ? <Settings onApplied={onApplied} /> : tab === "markets" ? <SeveralMarkets /> : tab === "luck" ? <Luck /> : <Prop />}
     </div>
   );
 }
-
-function useSweep() {
-  const [progress, setProgress] = useState<[number, number] | null>(null), ctl = useRef<AbortController | null>(null);
-  useEffect(() => () => ctl.current?.abort(), []);
-  const go = async (jobs: Parameters<typeof runMany>[0]) => {
-    ctl.current?.abort(); const c = (ctl.current = new AbortController());
-    setProgress([0, jobs.length]); let last = 0;
-    try { return await runMany(jobs, (d) => { const n = performance.now(); if (n - last > 60 || d === jobs.length) { last = n; setProgress([d, jobs.length]); } }, c.signal); }
-    finally { if (ctl.current === c) setProgress(null); }
-  };
-  return { progress, go, cancel: () => ctl.current?.abort() };
-}
-const Progress = ({ p, onCancel }: { p: [number, number]; onCancel: () => void }) => <div className="flex items-center gap-3" role="status"><div className="h-1.5 w-40 rounded-full bg-line2"><i className="block h-full rounded-full bg-ink" style={{ width: `${(p[0] / p[1]) * 100}%` }} /></div><span className="num text-sm text-ink2">{p[0]} of {p[1]} backtests</span><Button size="sm" variant="ghost" onClick={onCancel}>Cancel</Button></div>;
 
 /** The script line with the number in question picked out. */
 const Where = ({ p }: { p: Tunable }) => <code className="font-mono text-xs"><span className="text-ink2">{p.text.slice(0, p.start).trimStart()}</span><b className="text-ink">{p.text.slice(p.start, p.end)}</b><span className="text-ink2">{p.text.slice(p.end)}</span></code>;
@@ -92,27 +78,6 @@ function Settings({ onApplied }: { onApplied: () => void }) {
         </Panel>
       </>}
     </div>
-  );
-}
-
-function Markets() {
-  const w = useWorkspace(), { data } = useQuery({ queryKey: ["sources"], queryFn: api.sources }), { progress, go, cancel } = useSweep(), [rows, setRows] = useState<{ symbol: string; s: GridStats | null; error?: string }[] | null>(null), [loading, setLoading] = useState(false);
-  const { market: m } = w, others = data?.find((s) => s.id === m.source)?.symbols.map((s) => s.id) ?? [];
-  if (m.source === "csv") return <p className="p-5 text-ink2">Your own file holds one market. Pick a live data source at the top to compare several.</p>;
-  const run = async () => {
-    setLoading(true); setRows(null);
-    const to = Date.now(), from = to - Number(m.period) * 86_400_000, symbols = [...new Set([m.symbol, ...others])];
-    const got = await Promise.all(symbols.map(async (symbol) => { try { return { symbol, series: await api.bars(m.source, symbol, m.tf, from, to) }; } catch (e) { return { symbol, error: (e as Error).message }; } }));
-    setLoading(false);
-    const ok = got.filter((g): g is { symbol: string; series: Awaited<ReturnType<typeof api.bars>> } => "series" in g && !!g.series && g.series.length > 50);
-    try { const r = await go(ok.map((g) => ({ source: w.script, key: `m|${m.source}|${g.symbol}|${m.tf}|${m.period}|${to}`, series: g.series, options: { costs: g.symbol === m.symbol ? w.costs : defaultCosts(m.source, g.symbol), startEquity: START_EQUITY } }))); setRows(got.map((g) => { const i = ok.findIndex((o) => o.symbol === g.symbol); return i < 0 ? { symbol: g.symbol, s: null, error: "error" in g ? g.error : "Too few bars" } : { symbol: g.symbol, s: gridStats({ values: [], ...r[i] }) }; })); } catch { /* cancelled */ }
-  };
-  const max = rows ? Math.max(0.01, ...rows.map((r) => Math.abs(r.s?.avgR ?? 0))) : 1, tested = rows?.filter((r) => r.s?.trades) ?? [], up = tested.filter((r) => r.s!.avgR > 0).length;
-  return (
-    <Panel title="Does it work anywhere else?" note={`The same rules on every listed market from this source, ${m.tf}, same period, each with its own typical costs.`}>
-      {loading ? <p role="status" className="text-ink2">Loading price history</p> : progress ? <Progress p={progress} onCancel={cancel} /> : <Button variant="primary" className="max-sm:w-full" disabled={!others.length || w.errors.length > 0} onClick={() => void run()}>Test {new Set([m.symbol, ...others]).size} markets</Button>}
-      {rows && <><p className="mt-5 mb-2 font-medium">Profitable on {up} of {tested.length} markets</p><div className="overflow-x-auto"><table className="num w-full min-w-[460px] text-sm"><thead><tr className="text-left text-ink3 [&>th]:pb-1.5 [&>th]:font-normal"><th>Market</th><th className="w-[26%]"><span className="sr-only">Average as a bar</span></th><th className="text-right">Average</th><th className="text-right">Total</th><th className="text-right">Profit factor</th><th className="text-right">Trades</th></tr></thead><tbody>{rows.map(({ symbol, s, error }) => <tr key={symbol} className="border-t [&>td]:py-2"><td className={cn(symbol === m.symbol && "font-semibold")}>{symbol}</td>{s ? <><td><div className="relative h-3"><i className="absolute inset-y-0 left-1/2 w-px bg-line2" /><i className={cn("absolute inset-y-0", s.avgR >= 0 ? "left-1/2 bg-up" : "right-1/2 bg-down")} style={{ width: `${(Math.abs(s.avgR) / max) * 50}%` }} /></div></td><td className={cn("text-right font-semibold", tone(s.avgR))}>{s.trades ? fmtR(s.avgR) : "–"}</td><td className="text-right">{s.trades ? fmtR(s.totalR, 1) : "–"}</td><td className="text-right">{s.trades ? fmtNum(s.profitFactor) : "–"}</td><td className="text-right">{fmtInt(s.trades)}</td></> : <td colSpan={5} className="text-ink2">{error}</td>}</tr>)}</tbody></table></div></>}
-    </Panel>
   );
 }
 

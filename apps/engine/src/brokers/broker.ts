@@ -4,6 +4,9 @@ import type { Side } from "@tp/core";
 export type Ref = Record<string, string>;
 export interface OpenRequest { symbol: string; side: Side; qty: number; stop: number; target: number | null; clientId: string }
 export interface OpenFill { ref: Ref; price: number; qty: number }
+export interface LegRequest { kind: "take" | "add"; side: Side; qty: number; stop: number; target: number | null; clientId: string; /** Quantity held before this order. */ before: number }
+/** qty is 0 when the amount is smaller than the broker trades. price is null when it could not be found out. */
+export interface LegFillResult { ref: Ref; price: number | null; qty: number }
 export type TradeStatus = { open: true } | { open: false; price: number; time: number };
 
 /**
@@ -19,6 +22,13 @@ export interface Broker {
   recover(req: OpenRequest): Promise<OpenFill | null>;
   /** Returns the updated reference, since some brokers replace the order. */
   moveStop(ref: Ref, stop: number): Promise<Ref>;
+  /**
+   * Takes part of the trade off, or adds to it. Afterwards the resting stop covers exactly what is held.
+   * null means this broker can't do it. If an add can't be protected it is undone before the error is thrown.
+   */
+  leg: ((ref: Ref, req: LegRequest) => Promise<LegFillResult>) | null;
+  /** Looks up a partial or add whose response was lost. null when it never happened. */
+  recoverLeg: ((ref: Ref, req: LegRequest) => Promise<LegFillResult | null>) | null;
   close(ref: Ref): Promise<{ price: number }>;
   status(ref: Ref): Promise<TradeStatus>;
 }

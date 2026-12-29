@@ -28,6 +28,7 @@ export interface Strategy {
   id: string; name: string; description: string; script: string; source: string; symbol: string; tf: Timeframe; costs: Costs;
   summary: { trades: number; totalR: number; winRate: number; profitFactor: number | null; maxDrawdownR: number; from: number; to: number; curve: number[] } | null;
   drawings?: DrawnTrade[];
+  basket?: { symbols: string[]; maxOpen: number } | null;
   createdAt: number; updatedAt: number;
 }
 export interface Version { id: number; at: number; note: string; script: string; symbol: string; tf: string; summary: Strategy["summary"] }
@@ -35,12 +36,12 @@ export interface Expected { trades: number; avgR: number; stdR: number; winRate:
 export interface Source { id: string; label: string; needsKey: boolean; note: string; connected: boolean; symbols: { id: string; label: string }[] }
 export interface Connection { id: string; provider: "oanda" | "alpaca" | "binance"; env: "practice" | "live"; label: string; hint: string }
 export interface Channel { id: string; type: "webhook" | "telegram" | "email"; label: string; kinds: string[] }
-export interface LivePosition { side: Side; entry: number; entryTime: number; stop: number; stopKind: string; initialStop: number; target: number | null; qty: number; risk: number; r: number; mfeR: number; maeR: number; pnl: number }
+export interface LivePosition { side: Side; entry: number; entryTime: number; stop: number; stopKind: string; initialStop: number; target: number | null; qty: number; risk: number; r: number; mfeR: number; maeR: number; pnl: number; legs?: { kind: "take" | "add"; part: number; price: number; done: boolean }[] }
 export interface Snapshot { id: string; price: number | null; priceAt: number; position: LivePosition | null; todayR: number; tradesToday: number; equity: number; health: "ok" | "waiting" | "retrying"; message: string; nextBarAt: number }
 export interface Deployment {
   id: string; strategyId: string | null; name: string; script: string; mode: "script" | "webhook"; hookToken: string | null; source: string; symbol: string; tf: Timeframe; costs: Costs;
   connectionId: string | null; env: "paper" | "practice" | "live"; riskPct: number; maxDailyLossR: number; status: "running" | "paused" | "stopped"; startedAt: number; startEquity: number;
-  expected: Expected | null; state: { equity: number };
+  expected: Expected | null; group?: { id: string; maxOpen: number } | null; state: { equity: number };
 }
 export interface LiveTrade extends Trade { deploymentId: string; qty: number; pnl: number; reason: ExitReason; note?: string; tags?: string[] }
 export interface AppEvent { id: number; at: number; kind: "opened" | "closed" | "stop" | "warning" | "error" | "info"; title: string; body: string; deploymentId: string | null; r: number | null; read: boolean }
@@ -76,6 +77,7 @@ export const api = {
   deployment: (id: string) => json<LiveItem & { trades: LiveTrade[]; events: AppEvent[] }>("GET", `/deployments/${id}`),
   deploymentBars: (id: string) => json<{ closed: Bar[]; forming: Bar | null }>("GET", `/deployments/${id}/bars`),
   deploy: (x: object) => json<Deployment>("POST", "/deployments", x),
+  deployTogether: (x: object) => json<Deployment[]>("POST", "/deployments/together", x),
   act: (id: string, action: "pause" | "resume" | "close" | "stop") => json("POST", `/deployments/${id}/${action}`),
   stopAll: () => json<{ failed: string[] }>("POST", "/deployments/stop-all"),
   deleteDeployment: (id: string) => json("DELETE", `/deployments/${id}`),

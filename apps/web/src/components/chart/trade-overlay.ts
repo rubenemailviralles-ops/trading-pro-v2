@@ -5,10 +5,17 @@
 import type { BarSeries, Side } from "@tp/core";
 import type { IChartApi, IPrimitivePaneRenderer, IPrimitivePaneView, ISeriesApi, ISeriesPrimitive, Logical, SeriesAttachedParameter, Time } from "lightweight-charts";
 
-/** The subset of a trade the overlay needs. exitIdx is Infinity while a live position is open. */
+/** The subset of a trade the overlay needs. unit is the share of the full size in the first entry. exitIdx is Infinity while a live position is open. */
 export interface OverlayTrade {
   id: number; side: Side; entryIdx: number; exitIdx: number; entry: number; exit: number; initialStop: number; target: number | null; risk: number;
-  r: number; mfePrice: number; mfeIdx: number; stopPath: { idx: number; stop: number }[];
+  r: number; /** Still open for real: r is already the running result. */ live?: boolean; unit?: number; mfePrice: number; mfeIdx: number; stopPath: { idx: number; stop: number }[]; fills?: { idx: number; kind: "take" | "add"; price: number; part: number }[];
+}
+/** Open result in R at a price, given the parts taken off and added up to a bar. */
+export function openResult(t: OverlayTrade, price: number, upTo: number): number {
+  const d = t.side === "long" ? 1 : -1;
+  let size = 1, avg = t.entry, banked = 0;
+  for (const f of t.fills ?? []) { if (f.idx > upTo) break; if (f.kind === "take") { banked += f.part * (f.price - avg) * d; size -= f.part; } else { avg = (avg * size + f.price * f.part) / (size + f.part); size += f.part; } }
+  return ((banked + size * (price - avg) * d) / t.risk) * (t.unit ?? 1);
 }
 const UP = "47,191,148", DOWN = "241,104,107", INK = "232,236,241";
 type Draw = Parameters<IPrimitivePaneRenderer["draw"]>[0];
@@ -92,15 +99,23 @@ export class TradeOverlay implements ISeriesPrimitive<Time> {
           line(ym, `rgb(${UP})`, [4, 3], 1);
           if (wide > 26) for (let k = 1; k <= Math.min(20, mfeR); k++) line(Y(t.entry + d * k * t.risk), `rgba(${UP},.55)`, [], 1, x0, x0 + (k % 5 ? 6 : 10));
         }
-        if (mfeR > 0.05 && (on || t.target === null) && wide > 60) this.text(c, `peak +${mfeR.toFixed(1)}R`, Math.min(X(best.idx) + 5, x1 - 58), ym - d * 9, `rgb(${UP})`);
+        if (mfeR > 0.05 && (on || t.target === null) && wide > 60) this.text(c, `${t.fills?.length ? "price" : "peak"} +${mfeR.toFixed(1)}R`, Math.min(X(best.idx) + 5, x1 - 58), ym - d * 9, `rgb(${UP})`);
 
         // Entry arrow sits outside the zone, pointing the way the trade went.
         const s = Math.min(6, Math.max(3.5, gap * 0.7)), ax = X(t.entryIdx), bars = this.bars;
         const ay = (bars && t.entryIdx < bars.length ? Y(d > 0 ? bars.l[t.entryIdx] : bars.h[t.entryIdx]) : ye) + d * 5;
         c.fillStyle = t.side === "long" ? `rgb(${UP})` : `rgb(${DOWN})`; c.beginPath(); c.moveTo(ax, ay); c.lineTo(ax - s, ay + d * s * 1.7); c.lineTo(ax + s, ay + d * s * 1.7); c.fill();
 
+        // Parts taken off or added: a tick across the trade with its share.
+        for (const f of t.fills ?? []) {
+          if (f.idx > end) break;
+          const fx = X(f.idx), fy = Y(f.price), col = `rgb(${f.kind === "take" ? UP : INK})`;
+          line(fy, col, [2, 2], 1, Math.min(fx, x1 - 3), x1);
+          c.fillStyle = "#10151c"; c.strokeStyle = col; c.lineWidth = 1.5; c.setLineDash([]); c.beginPath(); c.rect(fx - 3, fy - 3, 6, 6); c.fill(); c.stroke();
+          if (wide > 60 || on) this.text(c, `${f.kind === "take" ? "\u2212" : "+"}${Math.round(f.part * 100)}%`, fx + 6, fy + d * 9, col);
+        }
         // R label. The open trade shows its running result at the cursor.
-        const r = done ? t.r : this.bars ? ((this.bars.c[end] - t.entry) * d) / t.risk : 0;
+        const r = done || t.live ? t.r : this.bars ? openResult(t, this.bars.c[end], end) : 0;
         const exitY = Y(done ? t.exit : this.bars?.c[end] ?? t.entry);
         if (done) { c.fillStyle = "#10151c"; c.strokeStyle = `rgb(${r >= 0 ? UP : DOWN})`; c.lineWidth = 2; c.setLineDash([]); c.beginPath(); c.arc(X(end), exitY, 3.5, 0, 7); c.fill(); c.stroke(); }
         const label = `${r >= 0 ? "+" : "\u2212"}${Math.abs(r).toFixed(2)}R`, lw = c.measureText(label).width + 10;

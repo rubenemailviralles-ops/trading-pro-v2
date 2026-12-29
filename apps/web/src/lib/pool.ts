@@ -1,5 +1,5 @@
 /** Runs many backtests at once, one worker per spare CPU core. Workers stay warm between sweeps. */
-import type { BacktestOptions, BarSeries } from "@tp/core";
+import type { BacktestOptions, BarSeries, Costs, TogetherResult } from "@tp/core";
 import type { WorkerIn, WorkerOut } from "./backtest.worker";
 
 export interface LightRun { t: Float64Array; r: Float64Array }
@@ -34,4 +34,14 @@ export async function runMany(jobs: { source: string; key: string; series: BarSe
   idle = setTimeout(() => { slots.forEach((s) => s.w.terminate()); slots = []; }, 60_000);
   signal.throwIfAborted();
   return out;
+}
+
+/** One shared-account backtest in a worker of its own. */
+export function runShared(source: string, markets: { s: BarSeries; costs: Costs }[], maxOpen: number, startEquity: number): Promise<TogetherResult> {
+  const w = new Worker(new URL("./backtest.worker.ts", import.meta.url), { type: "module" });
+  return new Promise<TogetherResult>((ok, no) => {
+    w.onmessage = (e: MessageEvent<WorkerOut>) => { const m = e.data; if (m.ok && !m.light && m.together) ok(m.together); else no(new Error(!m.ok && "crash" in m ? m.crash : "The rules have an error")); };
+    w.onerror = () => no(new Error("The backtest stopped unexpectedly"));
+    w.postMessage({ type: "together", id: 1, source, markets, maxOpen, startEquity } satisfies WorkerIn);
+  }).finally(() => w.terminate());
 }

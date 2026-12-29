@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
 import { config } from "../config";
 import { AppError, UncertainError, request, toStep, type Fetch } from "../http";
-import type { Broker, OpenFill, OpenRequest, Ref, TradeStatus } from "./broker";
+import type { Broker, LegFillResult, LegRequest, OpenFill, OpenRequest, Ref, TradeStatus } from "./broker";
 
 interface Rules { tick: number; step: number; minQty: number; minNotional: number }
 interface Algo { algoId: number | string; actualPrice?: string }
@@ -98,8 +98,42 @@ export class BinanceBroker implements Broker {
     await this.cancel(ref.stopId);
     return { ...ref, stopId, n };
   }
+  /** Replaces the resting stop and target so they cover a new quantity. New orders first, so nothing is ever unprotected. */
+  private async resize(ref: Ref, qty: number, stop: number, target: number | null): Promise<Ref> {
+    const { step } = await this.rule(ref.symbol), q = toStep(qty, step), out = ref.side === "long" ? "SELL" : "BUY", n = String(Number(ref.n) + 1);
+    const next: Ref = { ...ref, qty: q, n, stopId: await this.protect(ref.symbol, out, q, "STOP_MARKET", stop, `${ref.cid}-s${n}`) };
+    await this.cancel(ref.stopId);
+    if (target !== null) {
+      // The stop is what matters. If the target is refused, the old one stays: it can only reduce.
+      try { next.targetId = await this.protect(ref.symbol, out, q, "TAKE_PROFIT_MARKET", target, `${ref.cid}-t${n}`); await this.cancel(ref.targetId); } catch { /* keep the old target */ }
+    }
+    return next;
+  }
+  async leg(ref: Ref, req: LegRequest): Promise<LegFillResult> {
+    const r = await this.rule(ref.symbol), q = toStep(req.qty, r.step, "floor"), take = req.kind === "take", out = ref.side === "long" ? "SELL" : "BUY", side = take ? out : ref.side === "long" ? "BUY" : "SELL";
+    if (!(Number(q) >= r.minQty)) return { ref, price: null, qty: 0 };
+    const o = await this.market(ref.symbol, side, q, { newClientOrderId: req.clientId, ...(take && { reduceOnly: "true" }) }), done = Number(o.executedQty);
+    if (!(done > 0)) throw new UncertainError("Binance accepted the order but has not confirmed a fill");
+    try { return { ref: await this.resize(ref, take ? req.before - done : req.before + done, req.stop, req.target), price: Number(o.avgPrice), qty: done }; }
+    catch (e) {
+      // After a partial profit the old, larger stop still protects everything that is left.
+      if (take) return { ref: { ...ref, qty: toStep(req.before - done, r.step) }, price: Number(o.avgPrice), qty: done };
+      try { await this.market(ref.symbol, out, q, { reduceOnly: "true" }); }
+      catch { throw new AppError(`URGENT: Binance added to ${ref.symbol} but refused the bigger stop and would not undo it. Check the position now. (${(e as Error).message})`); }
+      throw new AppError(`Binance refused a stop for the added size, so the add was closed straight away. ${(e as Error).message}`);
+    }
+  }
+  async recoverLeg(ref: Ref, req: LegRequest): Promise<LegFillResult | null> {
+    let o: { avgPrice: string; executedQty: string };
+    try { o = await this.signed("GET", "/fapi/v1/order", { symbol: ref.symbol, origClientOrderId: req.clientId }); }
+    catch (e) { if (Number((e as { code?: number }).code) === -2013) return null; throw e; }
+    if (!(Number(o.executedQty) > 0)) return null;
+    return { ref: await this.resize(ref, Math.abs(await this.held(ref.symbol)), req.stop, req.target), price: Number(o.avgPrice), qty: Number(o.executedQty) };
+  }
   async close(ref: Ref) {
-    const o = await this.market(ref.symbol, ref.side === "long" ? "SELL" : "BUY", ref.qty, { reduceOnly: "true" });
+    const { step } = await this.rule(ref.symbol), now = Math.abs(await this.held(ref.symbol));
+    if (!now) { const s = await this.status(ref); if (!s.open) return { price: s.price }; }
+    const o = await this.market(ref.symbol, ref.side === "long" ? "SELL" : "BUY", toStep(now, step), { reduceOnly: "true" });
     await this.cancel(ref.stopId); await this.cancel(ref.targetId);
     return { price: Number(o.avgPrice) };
   }

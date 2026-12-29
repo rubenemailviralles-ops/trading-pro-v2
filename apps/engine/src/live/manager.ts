@@ -8,13 +8,15 @@ import type { DataService } from "../data/service";
 import type { Db, DeploymentRow } from "../db";
 import { AppError } from "../http";
 import type { Notifier } from "../notify/notifier";
+import { groupView } from "./group";
 import { Runner, type Snapshot } from "./runner";
 
 export interface DeployInput {
   strategyId?: string; name: string; script: string; mode: "script" | "webhook";
   source: string; symbol: string; tf: Timeframe; costs: Costs; connectionId: string | null;
-  riskPct: number; maxDailyLossR: number; startEquity: number; confirm?: string; expected?: DeploymentRow["expected"];
+  riskPct: number; maxDailyLossR: number; startEquity: number; confirm?: string; expected?: DeploymentRow["expected"]; group?: DeploymentRow["group"];
 }
+export interface TogetherInput { markets: { symbol: string; costs: Costs; expected?: DeploymentRow["expected"] }[]; maxOpen: number }
 
 export class Manager {
   private runners = new Map<string, Runner>();
@@ -38,7 +40,7 @@ export class Manager {
     if (d.connectionId) broker = makeBroker(this.conns.get(d.connectionId));
     const feed = this.data.feed(d.source);
     const r = new Runner(d, c?.ok ? c.strategy : null, {
-      db: this.db, notify: this.notify, broker,
+      db: this.db, notify: this.notify, broker, group: groupView(this.db, d),
       bars: (from: number, to: number): Promise<Bar[]> => feed.bars(d.symbol, d.tf, from, to),
       onSnapshot: (s) => { for (const l of this.listeners) l(s); },
     });
@@ -58,6 +60,14 @@ export class Manager {
     void run();
   }
 
+  /** Starts one runner per market, all sharing an account. Either every market starts or none does. */
+  async deployTogether(x: DeployInput, t: TogetherInput): Promise<DeploymentRow[]> {
+    const group = { id: randomUUID(), maxOpen: t.maxOpen }, done: DeploymentRow[] = [];
+    try { for (const m of t.markets) done.push(this.deploy({ ...x, symbol: m.symbol, costs: m.costs, expected: m.expected ?? null, group })); }
+    catch (e) { for (const d of done) { await this.stop(d.id).catch(() => {}); this.db.deleteDeployment(d.id); } throw e; }
+    return done;
+  }
+
   deploy(x: DeployInput): DeploymentRow {
     const conn = x.connectionId ? this.conns.get(x.connectionId) : null;
     if (conn) {
@@ -69,8 +79,11 @@ export class Manager {
       const clash = this.db.deployments().find((d) => d.status !== "stopped" && d.connectionId === x.connectionId && d.symbol === x.symbol);
       if (clash) throw new AppError(`${clash.name} already trades ${x.symbol} on this account. Two strategies on one symbol would close each other's trades`, 409);
     }
+    const c = x.mode === "script" ? compile(x.script) : null;
+    if (conn && c?.ok && c.strategy.ast.legs.length && !makeBroker(conn).leg) throw new AppError("Alpaca keeps the shares locked under the stop, so \"take\" and \"add\" lines can't run there safely. Remove them, or use paper, OANDA or Binance");
     const now = Date.now();
     const d: DeploymentRow = {
+      group: x.group ?? null,
       id: randomUUID(), strategyId: x.strategyId ?? null, name: x.name, script: x.mode === "script" ? x.script : "", mode: x.mode,
       hookToken: x.mode === "webhook" ? randomBytes(24).toString("base64url") : null,
       source: x.source, symbol: x.symbol, tf: x.tf, costs: x.costs, connectionId: x.connectionId, env: conn?.env ?? "paper",

@@ -5,7 +5,7 @@ import { defineConfig, devices } from "@playwright/test";
 
 // A fresh database per run, on its own ports, against a fake exchange. Your real data is never touched.
 process.env.E2E_DATA ??= mkdtempSync(join(tmpdir(), "tp-e2e-"));
-const env = { DATA_DIR: process.env.E2E_DATA, ENGINE_PORT: "4200", WEB_PORT: "3100", WEB_HOST: "127.0.0.1", APP_PASSWORD: "", ALLOW_LIVE_TRADING: "false", ANTHROPIC_API_KEY: "", ENGINE_TOKEN: "", MASTER_KEY: "", BINANCE_LIVE_URL: "http://127.0.0.1:4300", BINANCE_TEST_URL: "http://127.0.0.1:4300" };
+const env = { DATA_DIR: process.env.E2E_DATA, ENGINE_PORT: "4200", WEB_PORT: "3100", WEB_HOST: "127.0.0.1", APP_PASSWORD: "", ALLOW_LIVE_TRADING: "false", ANTHROPIC_API_KEY: "", ENGINE_TOKEN: "", MASTER_KEY: "", BITSTAMP_URL: "http://127.0.0.1:4300", BINANCE_LIVE_URL: "http://127.0.0.1:4300", BINANCE_TEST_URL: "http://127.0.0.1:4300" };
 const use = { baseURL: "http://localhost:3100", timezoneId: "Africa/Johannesburg", launchOptions: { executablePath: process.env.PW_CHROME, args: ["--no-proxy-server"] } };
 
 export default defineConfig({

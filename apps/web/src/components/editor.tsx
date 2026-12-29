@@ -9,8 +9,8 @@ import { tags as t } from "@lezer/highlight";
 import { FUNCTIONS, SESSIONS, SOURCES, ZONES, compile } from "@tp/core";
 import { useEffect, useRef } from "react";
 
-const KEYWORDS = new Set("strategy long short exit stop target trail breakeven close session days between max risk when and or not crosses above below on at after bars bar trades trade per day end".split(" "));
-const RULES = ["long when ", "short when ", "exit long when ", "exit short when ", "stop ", "stop long at ", "stop short at ", "target ", "trail ", "breakeven at 1R", "exit after 20 bars", "close at session end", "session london, newyork", "between 09:30 and 16:00 newyork", "days mon, tue, wed, thu", "max 3 trades per day", "risk 1%"];
+const KEYWORDS = new Set("strategy long short exit stop target trail breakeven close session days between max risk when and or not crosses above below on at after bars bar trades trade per day end take add avoid news minutes before".split(" "));
+const RULES = ["long when ", "short when ", "exit long when ", "exit short when ", "stop ", "stop long at ", "stop short at ", "target ", "trail ", "breakeven at 1R", "take 50% at 1R", "add 50% at 1R", "avoid news 30 minutes", "close before news", "exit after 20 bars", "close at session end", "session london, newyork", "between 09:30 and 16:00 newyork", "days mon, tue, wed, thu", "max 3 trades per day", "risk 1%"];
 
 const language = StreamLanguage.define({
   token(s) {

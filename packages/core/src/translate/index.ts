@@ -52,6 +52,15 @@ export function translate(input: string): Translation {
 
   // --- Trade management ---
   let stop = "", target = "";
+  const share = (w: string) => (/half/i.test(w) ? "50" : /third/i.test(w) ? "33" : /quarter/i.test(w) ? "25" : /\d+(?:\.\d+)?/.exec(w)![0]);
+  const PART = String.raw`(?:an?\s+|one\s+)?(half|third|quarter|\d+(?:\.\d+)?\s*(?:%|percent))`, POS = String.raw`(?:\s+(?:of\s+)?(?:the\s+|my\s+)?(?:position|trade|size|profits?))?`;
+  take(new RegExp(String.raw`(?:take|close|sell|bank|scale out(?: of)?|scale off)\s+(?:off\s+)?${PART}${POS}(?:\s+(?:off|out))?${POS}\s+(?:at|when\s+(?:it\s+)?(?:reaches|hits))\s+\+?(\d+(?:\.\d+)?)\s*r\b`, "gi"), (m) => rules.push(`take ${share(m[1])}% at ${m[2]}R`));
+  take(new RegExp(String.raw`(?:take\s+)?partials?(?:\s+profits?)?\s+(?:of\s+)?(?:${PART}\s+)?at\s+\+?(\d+(?:\.\d+)?)\s*r\b`, "gi"), (m) => { rules.push(`take ${m[1] ? share(m[1]) : "50"}% at ${m[2]}R`); if (!m[1]) assumptions.push("Partial profit takes half the trade off"); });
+  take(new RegExp(String.raw`(?:add|scale in(?: with)?|pyramid)\s+(?:another\s+)?${PART}${POS}\s+(?:more\s+)?(?:at|when\s+(?:it\s+)?(?:reaches|hits))\s+([+-]?\d+(?:\.\d+)?)\s*r\b`, "gi"), (m) => rules.push(`add ${share(m[1])}% at ${m[2].replace("+", "")}R`));
+  take(/(?:close|exit|flat(?:ten)?|be out)(?:\s+(?:all|any|open|the|my)?\s*(?:trades?|positions?))?\s+before\s+(?:major\s+|big\s+|high[\s-]impact\s+)?news/i, () => rules.push("close before news"));
+  take(/(?:avoid|skip|no\s+(?:new\s+)?(?:trades?|trading|entries)|don'?t\s+trade|not\s+trade)\s+(?:(?:around|during|near|on)\s+)?(?:any\s+|major\s+|big\s+|high[\s-]impact\s+|red[\s-]folder\s+)*news(?:\s+(?:events?|releases?))?(?:\s+(?:by|within|for))?(?:\s+(\d+)\s*(m|min|minutes?|h|hours?)\b)?/i, (m) => rules.push(`avoid news ${m[1] ? Number(m[1]) * (/^h/i.test(m[2]) ? 60 : 1) : 30} minutes`));
+  if (rules.includes("close before news") && !rules.some((r) => r.startsWith("avoid news"))) rules.push("avoid news 30 minutes");
+  if (rules.some((r) => r.startsWith("avoid news"))) assumptions.push("News means Fed rate decisions, the US jobs report and US inflation");
   take(new RegExp(String.raw`(?:move|bring|set)?\s*(?:the\s+)?(?:stop(?:[\s-]?loss)?|sl)?\s*(?:to\s+)?break[\s-]?even\s*(?:at|after|once|when|@)?\s*(?:(?:price|trade|it)?\s*(?:reaches|hits|is up|is at)?\s*)?\+?(\d+(?:\.\d+)?)\s*r\b`, "i"), (m) => rules.push(`breakeven at ${m[1]}R`));
   take(new RegExp(String.raw`(?:use\s+)?(?:an?\s+)?trail(?:ing)?(?:\s+(?:the\s+)?stop(?:[\s-]?loss)?)?\s*(?:by|of|at|with|using|:)?\s*(?:an?\s+)?${Q}(?:\s*(?:after|once|from|when)\s*(?:it\s+)?(?:reaches|hits|up|at)?\s*\+?(\d+(?:\.\d+)?)\s*r\b)?`, "i"),
     (m) => rules.push(`trail ${amount(m[1], m[2])}${m[3] ? ` after ${m[3]}R` : ""}`));

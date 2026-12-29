@@ -7,6 +7,8 @@ export interface StrategyRow {
   source: string; symbol: string; tf: Timeframe; costs: Costs;
   /** Example trades the user drew on the chart. */
   drawings?: DrawnTrade[];
+  /** Other markets to trade with the same rules, and how many trades may be open at once. */
+  basket?: { symbols: string[]; maxOpen: number } | null;
   /** Headline of the latest backtest, for the library page. */
   summary: { trades: number; totalR: number; winRate: number; profitFactor: number | null; maxDrawdownR: number; from: number; to: number; curve: number[] } | null;
   createdAt: number; updatedAt: number;
@@ -17,7 +19,11 @@ export interface Expected { trades: number; avgR: number; stdR: number; winRate:
 export type DeploymentStatus = "running" | "paused" | "stopped";
 export type Env = "paper" | "practice" | "live";
 export interface Pending { clientId: string; at: number; pos: Position; qty: number }
+/** A partial profit or add that has been sent but not confirmed. */
+export interface PendingLeg { kind: "take" | "add"; atR: number; clientId: string; at: number; before: number; qty: number }
 export interface DeploymentRow {
+  /** Set when the same strategy trades several markets on one account. */
+  group?: { id: string; maxOpen: number } | null;
   id: string; strategyId: string | null; name: string;
   /** Frozen copy: editing the strategy later never changes what is trading. Empty for TradingView signals. */
   script: string;
@@ -28,7 +34,7 @@ export interface DeploymentRow {
   riskPct: number; maxDailyLossR: number;
   expected: Expected | null;
   status: DeploymentStatus; startedAt: number; startEquity: number;
-  state: { pos: Position | null; qty: number; ref: Record<string, string> | null; pending: Pending | null; lastBar: number; equity: number; seq: number };
+  state: { pos: Position | null; qty: number; ref: Record<string, string> | null; pending: Pending | null; lastBar: number; equity: number; seq: number; /** Quantity that loses 1R at the first stop. Differs from qty once a trade is scaled. */ unit?: number; leg?: PendingLeg | null };
 }
 export interface LiveTrade extends Trade { deploymentId: string; qty: number; pnl: number; note?: string; tags?: string[] }
 export interface EventRow { id: number; at: number; kind: EventKind; title: string; body: string; deploymentId: string | null; r: number | null; read: boolean }

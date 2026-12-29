@@ -5,12 +5,12 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tfToMs, type Bar, type Timeframe } from "@tp/core";
-import { AppError } from "../http";
+import { AppError, UncertainError, sleep } from "../http";
 import type { Feed } from "./feeds";
 
 const DAY = 86_400_000;
 export class DataService {
-  constructor(private feeds: Record<string, Feed>, private dir: string) {}
+  constructor(private feeds: Record<string, Feed>, private dir: string, private pause = 500) {}
   feed(source: string): Feed {
     const f = Object.hasOwn(this.feeds, source) ? this.feeds[source] : undefined;
     if (!f) throw new AppError(`Unknown data source "${source}"`);
@@ -43,7 +43,12 @@ export class DataService {
       const b = readFileSync(file), a = new Float64Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
       return Array.from({ length: a.length / 6 }, (_, i) => ({ t: a[i * 6], o: a[i * 6 + 1], h: a[i * 6 + 2], l: a[i * 6 + 3], c: a[i * 6 + 4], v: a[i * 6 + 5] }));
     }
-    const bars = await feed.bars(symbol, tf, start, Math.min(end, Date.now() + 1));
+    // Ten years is hundreds of requests, so one busy moment at the source shouldn't throw them all away.
+    let bars: Bar[] = [];
+    for (let go = 1; ; go++) {
+      try { bars = await feed.bars(symbol, tf, start, Math.min(end, Date.now() + 1)); break; }
+      catch (e) { if (go >= 5 || !(e instanceof UncertainError || (e as { upstream?: number }).upstream === 429)) throw e; await sleep(this.pause * 2 ** go); }
+    }
     if (settled) {
       mkdirSync(dirname(file), { recursive: true });
       const tmp = `${file}.${process.pid}.tmp`;

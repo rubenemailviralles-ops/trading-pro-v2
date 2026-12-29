@@ -14,7 +14,7 @@ export function tunables(source: string): Tunable[] {
   const out: Tunable[] = [];
   source.split(/\r?\n/).forEach((raw, i) => {
     const code = raw.replace(/#.*/, "").replace(/"[^"]*"/g, (s) => " ".repeat(s.length));
-    if (/^\s*(strategy|risk|max|session|days|between)\b/.test(code)) return;
+    if (/^\s*(strategy|risk|max|session|days|between|avoid)\b/.test(code)) return;
     // Skip clock times, timeframes, digits inside names, and look-back indexes such as [1].
     for (const m of code.matchAll(/(?<![\w.:[])(\d+(?:\.\d+)?)(?![\w.:]*:)(?!\d*[mhdw]\b)(?=\s*(?:R\b|%|[^\w.]|$))/g)) {
       const value = Number(m[1]);

@@ -39,8 +39,8 @@ export function drawnOutcome(s: BarSeries, d: DrawnTrade): { r: number | null; e
   return { r: null, exitIdx: s.length - 1, mfeR: ((p.mfePrice - d.entry) * dir) / risk };
 }
 
-interface Setup { long: string; short: string; say: string; defs: string[]; minutes?: number }
-const DEFS: Record<string, string> = {
+export interface Setup { long: string; short: string; say: string; defs: string[]; minutes?: number }
+export const DEFS: Record<string, string> = {
   ema9: "ema(close, 9)", ema20: "ema(close, 20)", ema21: "ema(close, 21)", ema50: "ema(close, 50)", ema200: "ema(close, 200)", rsi14: "rsi(close, 14)",
   macd_line: "macd(close, 12, 26)", macd_sig: "macd_signal(close, 12, 26, 9)", band_top: "bb_upper(close, 20, 2)", band_bottom: "bb_lower(close, 20, 2)",
   high10: "highest(high, 10)[1]", low10: "lowest(low, 10)[1]", high20: "highest(high, 20)[1]", low20: "lowest(low, 20)[1]", high50: "highest(high, 50)[1]", low50: "lowest(low, 50)[1]",
@@ -50,7 +50,7 @@ const DEFS: Record<string, string> = {
 const S = (long: string, short: string, say: string, defs = "", minutes?: number): Setup => ({ long, short, say, defs: defs ? defs.split(" ") : [], minutes });
 
 /** Moments: things that happen on a particular bar. One of these becomes the entry trigger. */
-const TRIGGERS: Setup[] = [
+export const TRIGGERS: Setup[] = [
   ...[30, 40, 50].map((x) => S(`rsi14 crosses above ${x}`, `rsi14 crosses below ${100 - x}`, `RSI crosses back through ${x} (${100 - x} for shorts)`, "rsi14")),
   S("close crosses above ema20", "close crosses below ema20", "Price crosses the 20 EMA", "ema20"), S("close crosses above ema50", "close crosses below ema50", "Price crosses the 50 EMA", "ema50"),
   S("ema9 crosses above ema21", "ema9 crosses below ema21", "The 9 EMA crosses the 21 EMA", "ema9 ema21"), S("ema20 crosses above ema50", "ema20 crosses below ema50", "The 20 EMA crosses the 50 EMA", "ema20 ema50"),
@@ -65,7 +65,7 @@ const TRIGGERS: Setup[] = [
   S("min(open, close) - low > 2 * abs(close - open) and high - max(open, close) < abs(close - open)", "high - max(open, close) > 2 * abs(close - open) and min(open, close) - low < abs(close - open)", "Rejection candle with a long wick"),
 ];
 /** Backdrop: states that last a while. Up to two of these narrow the trigger down. */
-const FILTERS: Setup[] = [
+export const FILTERS: Setup[] = [
   S("close > ema200", "close < ema200", "On the trend side of the 200 EMA", "ema200"), S("close > ema50", "close < ema50", "On the trend side of the 50 EMA", "ema50"), S("ema20 > ema50", "ema20 < ema50", "20 EMA on the trend side of the 50 EMA", "ema20 ema50"),
   S("close < ema50", "close > ema50", "Against the 50 EMA", "ema50"), S("close > hour_trend", "close < hour_trend", "With the hourly trend", "hour_trend", 59), S("close > big_trend", "close < big_trend", "With the 4-hour trend", "big_trend", 239),
   S("strength > 25", "strength > 25", "A strong trend (ADX above 25)", "strength"), S("strength < 20", "strength < 20", "A quiet market (ADX below 20)", "strength"), S("rsi14 > 50", "rsi14 < 50", "RSI on the trend side of 50", "rsi14"), S("rsi14 < 40", "rsi14 > 60", "RSI stretched the other way", "rsi14"),

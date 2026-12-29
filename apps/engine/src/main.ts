@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { serve } from "@hono/node-server";
 import { config, dataDir } from "./config";
 import { Connections } from "./connections";
-import { alpacaFeed, binanceFeed, demoFeed, oandaFeed } from "./data/feeds";
+import { alpacaFeed, binanceFeed, bitstampFeed, demoFeed, oandaFeed } from "./data/feeds";
 import { DataService } from "./data/service";
 import { Db } from "./db";
 import { Manager } from "./live/manager";
@@ -13,7 +13,7 @@ import { Vault } from "./vault/vault";
 const db = new Db(join(dataDir, "trading-pro.db"));
 const vault = new Vault(config.masterKey);
 const conns = new Connections(db, vault);
-const data = new DataService({ demo: demoFeed, binance: binanceFeed(), oanda: oandaFeed(conns), alpaca: alpacaFeed(conns) }, join(dataDir, "bars"));
+const data = new DataService({ demo: demoFeed, binance: binanceFeed(), bitstamp: bitstampFeed(), oanda: oandaFeed(conns), alpaca: alpacaFeed(conns) }, join(dataDir, "bars"));
 const notify = new Notifier(db, vault);
 const manager = new Manager(db, data, conns, notify, config.allowLive);
 

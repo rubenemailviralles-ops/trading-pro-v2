@@ -1,5 +1,6 @@
 export * from "./types";
 export * from "./time";
+export * from "./news";
 export * from "./lang/ast";
 export { FUNCTIONS, SOURCES, type FnDef, type Scale } from "./lang/functions";
 export { parse } from "./lang/parser";
@@ -10,7 +11,10 @@ export * from "./engine/backtest";
 export * from "./analytics";
 export * from "./analytics/insights";
 export * from "./robust";
-export * from "./learn";
+export { barAt, caught, drawnOutcome, learnFromDrawings, type DrawnTrade, type Finding, type Learned } from "./learn";
+export * from "./search";
+export * from "./scan";
+export * from "./markets";
 export * from "./translate";
 export * from "./demo";
 export * from "./csv";

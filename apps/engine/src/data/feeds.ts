@@ -1,5 +1,5 @@
 /** Market data sources. Each returns bars in [from, to) by open time, oldest first; the last may still be forming. */
-import { DEMO_SYMBOLS, DemoMarket, tfToMs, type Bar, type Timeframe } from "@tp/core";
+import { BINANCE_MARKETS, BINANCE_NOTE, BITSTAMP_MARKETS, BITSTAMP_NOTE, realTrades, DEMO_SYMBOLS, DemoMarket, tfToMs, type Bar, type BitstampRow, type Timeframe } from "@tp/core";
 import { config } from "../config";
 import type { Connections } from "../connections";
 import { AppError, request, type Fetch } from "../http";
@@ -27,6 +27,19 @@ export const binanceFeed = (f: Fetch = fetch): Feed => ({
       for (const r of rows) out.push({ t: r[0], o: +r[1], h: +r[2], l: +r[3], c: +r[4], v: +r[5] });
       if (rows.length < 1500) break;
       at = rows[rows.length - 1][0] + tfToMs(tf);
+    }
+    return out;
+  },
+});
+
+/** Bitstamp spot candles. Public, no key, and the longest free Bitcoin history at intraday detail. */
+export const bitstampFeed = (f: Fetch = fetch): Feed => ({
+  async bars(symbol, tf, from, to) {
+    const out: Bar[] = [], ms = tfToMs(tf);
+    for (let at = Math.ceil(from / ms) * ms; at < to; at += 1000 * ms) {
+      const q = new URLSearchParams({ step: String(ms / 1000), limit: "1000", start: String(at / 1000), end: String((Math.min(to, at + 1000 * ms) - 1) / 1000 | 0) });
+      const r = await request<{ data: { ohlc: BitstampRow[] } }>("Bitstamp", `${config.urls.bitstamp}/api/v2/ohlc/${encodeURIComponent(symbol.toLowerCase())}/?${q}`, {}, f);
+      out.push(...realTrades(r.data.ohlc).filter((b) => b.t >= at && b.t < to));
     }
     return out;
   },
@@ -78,10 +91,11 @@ export const alpacaFeed = (conn: Connections, f: Fetch = fetch): Feed => ({
 
 export const SYMBOLS: Record<string, { label: string; needsKey: boolean; note: string; symbols: { id: string; label: string }[] }> = {
   demo: { label: "Simulated markets", needsKey: false, note: "Random prices for learning the app. Results say nothing about real markets.", symbols: Object.entries(DEMO_SYMBOLS).map(([id, s]) => ({ id, label: s.label })) },
-  binance: { label: "Binance futures", needsKey: false, note: "Free, no key needed. Any USD-M perpetual symbol works.", symbols: ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "DOGEUSDT"].map((id) => ({ id, label: id.replace("USDT", " / USDT") })) },
+  bitstamp: { label: "Bitstamp, 10+ years", needsKey: false, note: BITSTAMP_NOTE, symbols: BITSTAMP_MARKETS },
+  binance: { label: "Binance futures", needsKey: false, note: BINANCE_NOTE, symbols: BINANCE_MARKETS },
   oanda: {
-    label: "OANDA", needsKey: true, note: "Forex, metals and indices. Needs an OANDA connection.",
-    symbols: [["EUR_USD", "Euro / dollar"], ["GBP_USD", "Pound / dollar"], ["USD_JPY", "Dollar / yen"], ["USD_ZAR", "Dollar / rand"], ["XAU_USD", "Gold"], ["NAS100_USD", "US Nasdaq 100"], ["SPX500_USD", "US S&P 500"], ["DE30_EUR", "Germany 40"]].map(([id, label]) => ({ id, label })),
+    label: "OANDA", needsKey: true, note: "Real forex, metal, index and oil prices, usually with well over 10 years of history. Needs an OANDA connection; a free practice account works.",
+    symbols: [["EUR_USD", "Euro / dollar"], ["GBP_USD", "Pound / dollar"], ["USD_JPY", "Dollar / yen"], ["USD_ZAR", "Dollar / rand"], ["XAU_USD", "Gold"], ["NAS100_USD", "US Nasdaq 100"], ["SPX500_USD", "US S&P 500"], ["DE30_EUR", "Germany 40"], ["GBP_JPY", "Pound / yen"], ["EUR_JPY", "Euro / yen"], ["AUD_USD", "Australian dollar"], ["NZD_USD", "New Zealand dollar"], ["USD_CAD", "Canadian dollar"], ["USD_CHF", "Swiss franc"], ["EUR_GBP", "Euro / pound"], ["XAG_USD", "Silver"], ["US30_USD", "US Wall St 30"], ["UK100_GBP", "UK 100"], ["BCO_USD", "Brent oil"], ["WTICO_USD", "US oil"]].map(([id, label]) => ({ id, label })),
   },
-  alpaca: { label: "Alpaca", needsKey: true, note: "US stocks and ETFs. Needs an Alpaca connection.", symbols: ["SPY", "QQQ", "AAPL", "NVDA", "TSLA", "MSFT", "AMD"].map((id) => ({ id, label: id })) },
+  alpaca: { label: "Alpaca", needsKey: true, note: "Real US stock and ETF prices, as far back as your Alpaca data plan goes. Needs an Alpaca connection.", symbols: ["SPY", "QQQ", "IWM", "DIA", "GLD", "TLT", "AAPL", "NVDA", "TSLA", "MSFT", "AMD", "AMZN", "META", "GOOGL", "NFLX", "JPM", "XOM", "COIN", "PLTR", "BA"].map((id) => ({ id, label: id })) },
 };

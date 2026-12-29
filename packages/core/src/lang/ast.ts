@@ -22,6 +22,9 @@ export type Distance =
   /** An absolute price, which can differ per side. */
   | { k: "level"; long?: Expr; short?: Expr };
 
+/** Part of the trade taken off, or added, when price reaches a level measured in R from the first entry. */
+export interface LegRule { kind: "take" | "add"; /** Share of the first entry, 0.5 = half. */ part: number; atR: number }
+
 export interface ClockWindow { from: number; to: number; zone: Zone }
 
 export interface StrategyAst {
@@ -35,6 +38,10 @@ export interface StrategyAst {
   target?: Distance;
   trail?: { dist: Distance; afterR: number };
   breakevenR?: number;
+  legs: LegRule[];
+  /** Minutes either side of major US news with no new trades. */
+  avoidNews?: number;
+  closeBeforeNews: boolean;
   maxBars?: number;
   closeAtSessionEnd: boolean;
   sessions: Session[];

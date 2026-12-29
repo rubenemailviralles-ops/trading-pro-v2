@@ -1,8 +1,9 @@
 /** Turns script text into something the engine can run: arrays of signals and exit rules, one value per bar. */
+import { nearNews, nextNews } from "../news";
 import { inSession, inWindow, minuteOfDay, zoneOffset } from "../time";
 import { tfToMs, type BarSeries } from "../types";
 import { resample } from "../indicators";
-import { show, walk, type Distance, type Expr, type ScriptError, type StrategyAst } from "./ast";
+import { show, walk, type Distance, type Expr, type LegRule, type ScriptError, type StrategyAst } from "./ast";
 import { FUNCTIONS, SOURCES, type Scale, type Val } from "./functions";
 import { parse, scaleOf } from "./parser";
 
@@ -20,6 +21,11 @@ export interface Evaluated {
   stop: DistRule;
   target: DistRule | null;
   trail: { dist: DistRule; afterR: number } | null;
+  legs?: LegRule[];
+  /** 1 where news is too close to open a trade. */
+  quiet?: Uint8Array | null;
+  /** 1 where this close is the last chance to be out before news. */
+  newsExit?: Uint8Array | null;
 }
 
 export interface PlotDef { id: string; label: string; pane: string | null; levels: number[]; style: "line" | "histogram"; e: Expr }
@@ -259,7 +265,17 @@ export function compile(source: string): CompileResult {
           for (let i = 0; i < s.length; i++) allow[i] = !filtered || tradingAllowed(ast, s.t[i] + ms) ? 1 : 0;
           known.set(hours, allow);
         }
+        const flags = (key: string, f: (t: number) => boolean) => {
+          let a = known.get(key);
+          if (!a) { a = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) a[i] = f(s.t[i] + ms) ? 1 : 0; known.set(key, a); }
+          return a;
+        };
+        const pad = (ast.avoidNews ?? 0) * 60_000;
         return {
+          legs: ast.legs,
+          quiet: pad ? flags(`news ${pad}`, (t) => nearNews(t, pad, pad)) : null,
+          // On long bars the next close may already be too late, so look at least one bar ahead.
+          newsExit: ast.closeBeforeNews ? flags(`news exit ${pad}`, (t) => { const e = nextNews(t + 1); return e !== null && e.t <= t + Math.max(pad, ms); }) : null,
           long: ast.long ? ev.arr(ast.long) : null, short: ast.short ? ev.arr(ast.short) : null,
           exitLong: ast.exitLong ? ev.arr(ast.exitLong) : null, exitShort: ast.exitShort ? ev.arr(ast.exitShort) : null,
           allow,

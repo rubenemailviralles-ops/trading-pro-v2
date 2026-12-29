@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { cn, fmtInt, fmtNum, fmtPct, fmtPrice, fmtR, fmtTime, tone } from "@/lib/format";
 import { usePrefs, useWorkspace } from "@/lib/store";
 import { PriceChart } from "./chart/price-chart";
+import { openResult } from "./chart/trade-overlay";
 import { RRuler } from "./r-ruler";
 import { RunState } from "./build";
 import { Button, Dialog, EnvBadge, Loading, Popover, Slider, Tip } from "./ui";
@@ -106,7 +107,7 @@ function Player({ bars, result, plots, focus, onFocused }: { bars: BarSeries; re
 
   const at = hover ?? cursor, k = lastEntered(trades, cursor), now = trades[k], open = now && now.exitIdx > cursor ? now : null, finished = open ? k : k + 1;
   const soFar = finished > 0 ? curve[finished - 1] : null, wins = useMemo(() => { let w = 0; return trades.map((t) => (w += t.r > 0 ? 1 : 0)); }, [trades]);
-  const openR = open ? ((bars.c[cursor] - open.entry) * (open.side === "long" ? 1 : -1)) / open.risk : 0;
+  const openR = open ? openResult(open, bars.c[cursor], cursor) : 0;
 
   return (
     <div className="flex h-full min-h-[420px] flex-col md:min-h-[560px] short:min-h-0!">
@@ -149,9 +150,10 @@ function Player({ bars, result, plots, focus, onFocused }: { bars: BarSeries; re
 }
 const T = ({ tip, children }: { tip: string; children: React.ReactElement }) => <Tip text={tip}>{children}</Tip>;
 
+const partsOf = (t: Trade) => (["take", "add"] as const).flatMap((k) => { const f = t.fills!.filter((x) => x.kind === k), n = Math.round(f.reduce((a, x) => a + x.part, 0) * 100); return f.length ? [k === "take" ? `${n}% taken off early` : `${n}% added`] : []; }).join(", ");
 function TradeDetail({ t, onPlay }: { t?: Trade; onPlay: (t: Trade) => void }) {
   if (!t) return null;
-  return <div className="flex items-center gap-3 text-sm max-md:w-full max-md:justify-between short:hidden"><span className="text-ink2">{EXIT_LABEL[t.reason]} after {t.bars} {t.bars === 1 ? "bar" : "bars"}, peak {fmtR(t.mfeR)}{t.ambiguous && <Tip text="Stop and target were both inside the exit bar. The stop is assumed to have been hit first."><button type="button" className="ml-2 border-b border-dotted border-ink3">stop assumed</button></Tip>}</span><Button size="sm" onClick={() => onPlay(t)}><Play className="size-3.5" />Play this trade</Button></div>;
+  return <div className="flex items-center gap-3 text-sm max-md:w-full max-md:justify-between short:hidden"><span className="text-ink2">{EXIT_LABEL[t.reason]} after {t.bars} {t.bars === 1 ? "bar" : "bars"}, peak {fmtR(t.mfeR)}{!!t.fills?.length && <>, {partsOf(t)}</>}{t.ambiguous && <Tip text="Stop and target were both inside the exit bar. The stop is assumed to have been hit first."><button type="button" className="ml-2 border-b border-dotted border-ink3">stop assumed</button></Tip>}</span><Button size="sm" onClick={() => onPlay(t)}><Play className="size-3.5" />Play this trade</Button></div>;
 }
 
 function Legend({ chart, bars, i, tz }: { chart: PriceChart | null; bars: BarSeries; i: number; tz: string }) {

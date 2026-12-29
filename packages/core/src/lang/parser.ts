@@ -265,7 +265,7 @@ export interface ParseResult { ast: StrategyAst; vars: Map<string, Scale>; error
 export function parse(source: string): ParseResult {
   const errors: ScriptError[] = [];
   const vars = new Map<string, Scale>();
-  const ast: StrategyAst = { name: "Untitled strategy", lets: [], closeAtSessionEnd: false, sessions: [], days: [], riskPct: 1 };
+  const ast: StrategyAst = { name: "Untitled strategy", lets: [], legs: [], closeAtSessionEnd: false, closeBeforeNews: false, sessions: [], days: [], riskPct: 1 };
   const fail = (e: unknown) => {
     if (!(e instanceof ParseError)) throw e;
     errors.push({ line: e.at.line, col: e.at.col, endCol: e.at.endCol, message: e.message });
@@ -339,7 +339,31 @@ export function parse(source: string): ParseResult {
         ast.breakevenR = p.number("a number like 1R");
         if (ast.breakevenR <= 0) throw new ParseError("Break-even must trigger above 0R", t!);
         p.need("r", "Write the trigger in R, for example: 1R"); p.done();
-      } else if (p.eat("close", "at", "session", "end")) { p.done(); ast.closeAtSessionEnd = true; }
+      } else if (p.is("take") || p.is("add")) {
+        const kind = head.s.toLowerCase() as "take" | "add", how = `Write it as "${kind} 50% at 1R"`;
+        p.i++;
+        const t = p.peek(), part = p.number("a percentage like 50%") / 100;
+        p.need("%", how); p.need("at", how);
+        const neg = p.eat("-"), r = p.peek(), atR = p.number("a level like 1R") * (neg ? -1 : 1);
+        p.need("r", `Write the level in R, for example: ${kind} 50% at 1R`); p.done();
+        if (!(part > 0) || part > (kind === "take" ? 1 : 2)) throw new ParseError(kind === "take" ? "Take between 1% and 100% of the position" : "Add between 1% and 200% of the first entry", t!);
+        if (kind === "take" && atR <= 0) throw new ParseError("Profit is taken above 0R. The stop handles losses", r!);
+        if (kind === "add" && (atR === 0 || atR <= -1)) throw new ParseError("Add above 0R, or between -1R (the stop) and 0R", r!);
+        if (ast.legs.filter((l) => l.kind === kind).length >= 4) throw new ParseError(`At most four "${kind}" lines`, head);
+        if (ast.legs.some((l) => l.kind === kind && l.atR === atR)) throw new ParseError(`There is already a "${kind}" at ${atR}R`, r!);
+        ast.legs.push({ kind, part, atR });
+      } else if (p.eat("avoid")) {
+        once("avoid news", head);
+        const how = 'Write it as "avoid news 30 minutes"';
+        p.need("news", how);
+        const t = p.peek();
+        ast.avoidNews = 30;
+        if (t?.t === "tf") { ast.avoidNews = tfToMs(t.s) / 60_000; p.i++; }
+        else if (t) { ast.avoidNews = p.whole("Number of minutes"); if (!p.eat("minutes") && !p.eat("minute")) p.need("min", how); }
+        p.done();
+        if (ast.avoidNews > 1440) throw new ParseError("Use at most 1440 minutes, one day", t!);
+      } else if (p.eat("close", "before", "news")) { p.done(); ast.closeBeforeNews = true; }
+      else if (p.eat("close", "at", "session", "end")) { p.done(); ast.closeAtSessionEnd = true; }
       else if (p.eat("session")) {
         once("session", head);
         do {
@@ -396,6 +420,9 @@ export function parse(source: string): ParseResult {
       if (ast.long && !d.long) whole(`Long trades have no ${key}. Add "${key} long at ..."`);
       if (ast.short && !d.short) whole(`Short trades have no ${key}. Add "${key} short at ..."`);
     }
+    const sum = (k: "take" | "add") => ast.legs.filter((l) => l.kind === k).reduce((a, l) => a + l.part, 0);
+    if (sum("take") > 1 + sum("add") + 1e-9) whole(`The "take" lines add up to ${Math.round(sum("take") * 100)}%, which is more than the position holds`);
+    if (ast.closeBeforeNews && !ast.avoidNews) whole('"close before news" needs an "avoid news 30 minutes" line to know how early to close');
     if (ast.closeAtSessionEnd && !ast.sessions.length && !ast.window)
       whole('"close at session end" needs a "session" or "between" line to know when the session ends');
   }

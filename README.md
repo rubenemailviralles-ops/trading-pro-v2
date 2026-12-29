@@ -75,6 +75,23 @@ In **Build**, choose **Draw trades**. Pick Long or Short, tap a bar, then drag t
 
 **Add photos** takes up to 8 chart pictures per strategy. They stay in that browser. Reading them needs a server with `ANTHROPIC_API_KEY`: **Write the rules** then sends the photos and your description to Claude. Without a key they are kept for reference only.
 
+### Find a strategy, without fooling yourself
+
+In **Build**, choose **Find for me**. It tries 400 to 3,000 combinations of entries, trend filters, stops and exits on the market you picked, and keeps only those that pass four checks:
+
+1. At least 40 trades on the first 70% of history. Only that part guides the search.
+2. Better than the best that luck reaches when that many useless ideas are tried. The bar rises each time you search the same market.
+3. Still profitable on the last 30%, which the search never saw.
+4. Still profitable when its numbers are nudged by a fifth.
+
+Most searches find nothing. It refuses to run on simulated prices.
+
+### Several markets
+
+**Stress test > Several markets** tests the rules on each market, then all of them on one account with a cap on how many trades may be open together. **Use this group** offers the same group under Deploy, where the cap, the daily loss limit and (on paper) the balance are shared.
+
+The **Scanner** checks every listed market for common setups, or for one of your own strategies, on finished bars only.
+
 ### The rules
 
 ```
@@ -95,6 +112,17 @@ max 3 trades per day
 risk 1%
 ```
 
+Trade management and news:
+
+| Line | What it does |
+|---|---|
+| `take 50% at 1R` | Banks part of the trade there. Up to four lines. |
+| `add 50% at 1R`, `add 50% at -0.5R` | Adds to a winner, or on a dip. The first entry is made smaller, so with every add filled and the stop hit the trade still loses about 1R. |
+| `avoid news 30 minutes` | No entries that close to Fed rate decisions, the US jobs report or US inflation. |
+| `close before news` | Also closes open trades before them. |
+
+Percentages are shares of the first entry. The news dates are the published ones from federalreserve.gov and bls.gov, from 2015 to the end of 2027, and sit in `packages/core/src/news.ts`. Surprise announcements are not in it, and neither is news from other countries.
+
 It is a small language rather than JavaScript or Python so that a strategy can never run arbitrary code on the machine that holds your broker keys. The full reference is on the Build page.
 
 ### How trades are filled
@@ -103,6 +131,7 @@ These choices make results less flattering and closer to reality.
 
 - A signal on a closed bar fills at the next bar's open.
 - If one bar touches both stop and target, the stop is assumed to have come first. The trade is marked.
+- If one bar touches the stop and a `take` level, the profit is not counted. If it touches the stop and an `add` level, the add is assumed to have filled first.
 - A gap through the stop fills at the open, so a loss can exceed 1R.
 - Trailing and break-even moves apply from the next bar.
 - Higher timeframe values appear only once that bar has closed.
@@ -133,10 +162,13 @@ Copy `.env.example` to `.env`. Everything is optional.
 | Source | Covers | Needs |
 |---|---|---|
 | Simulated | Four made-up markets, live as well | Nothing. Results mean nothing for real markets. |
-| Binance futures | Crypto perpetuals | Nothing |
+| Bitstamp | Bitcoin since 2011, other coins and the euro since 2016 or 2017. Testing and paper only | Nothing |
+| Binance futures | Crypto perpetuals, Bitcoin since 2019 | Nothing |
 | OANDA | Forex, gold, indices | A connection. Practice accounts are free. |
 | Alpaca | US stocks and ETFs | A connection. Paper accounts are free. |
 | CSV | Anything | A file from TradingView (chart menu, Export chart data) or MetaTrader |
+
+Only real prices are used outside the simulated markets. A source that has nothing before a date gives a shorter test, and the app says so. Bitstamp repeats the last price when nobody traded; those bars are dropped, never traded on. The first download of ten years takes a few minutes and is then kept.
 
 TradingView has no public market data API. Its data comes in through CSV exports, its signals through alerts.
 
@@ -209,8 +241,9 @@ npm run e2e          # browser tests; run `npm run build` and `npx playwright in
 
 ## Known limits
 
-- Whole positions only: no partial profit taking and no pyramiding.
-- Two years of history at most, 90 days for 1-minute bars. CSV files have no limit.
+- With a broker, `take` and `add` are sent as market orders when the server sees price reach the level, so they can fill slightly worse than the backtest. The stop always rests at the broker for the full size.
+- `take` and `add` do not run on Alpaca accounts, because Alpaca locks the shares under the resting stop.
+- History: up to a year of 1-minute bars, five years of 5-minute bars, and everything the source has from 15 minutes up. No tick data. CSV files have no limit.
 - `vwap`, `prev_day_*` and the daily limits reset at 00:00 UTC.
 - MetaTrader brokers can't be connected directly, because MetaTrader has no web API.
 - Paper trades use polled prices, so fast moves between polls are filled from the bar's high and low.

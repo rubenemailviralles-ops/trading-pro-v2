@@ -102,7 +102,7 @@ test("stress: sweep, walk-forward, apply, markets, luck, prop rules", async ({ p
   await p.getByRole("button", { name: "Use these settings" }).click();
   await expect.poll(() => total(p)).not.toBe(before); await expect(p.locator(".cm-content")).not.toContainText("stop 2 * atr14");
   await stage(p, "Stress test");
-  await p.getByRole("button", { name: "Other markets" }).click(); await p.getByRole("button", { name: "Test 4 markets" }).click(); await expect(p.getByText(/Profitable on \d of 4/)).toBeVisible({ timeout: 60_000 });
+  await p.getByRole("button", { name: "Several markets" }).click(); await p.getByRole("button", { name: "Test 4 markets" }).click(); await expect(p.getByText(/Profitable on \d of 4/)).toBeVisible({ timeout: 60_000 });
   await p.getByRole("button", { name: "Luck" }).click(); await expect(p.getByText("Typical worst drawdown")).toBeVisible();
   await p.getByRole("button", { name: "Prop challenge" }).click(); await p.getByRole("button", { name: /^0.5% risk/ }).click(); await expect(p.getByText("Hit the daily limit")).toBeVisible();
   await p.getByLabel("Daily loss, %").fill("1"); await expect(p.getByRole("combobox", { name: "Challenge" })).toHaveText(/Custom/);
@@ -191,4 +191,38 @@ test("draw trades on the chart, drag them, learn rules, and keep several photos"
   await expect(p.getByText("Saved", { exact: true })).toBeVisible(); await p.reload();
   await expect(p.getByRole("button", { name: /Draw trades\s*17/ })).toBeVisible({ timeout: 20_000 }); await expect(p.getByRole("button", { name: /^Open / })).toHaveCount(2);
   await p.getByRole("button", { name: "Versions" }).click(); await expect(p.getByText("Before learning from drawings")).toBeVisible();
+});
+
+const addRule = async (p: Page, extra: string) => { const c = p.locator(".cm-content"); await c.click(); await p.keyboard.press("ControlOrMeta+End"); await p.keyboard.type(`\n${extra}`); await p.keyboard.press("Escape"); };
+test("partial profits, adds and the news filter work from Build to Replay", async ({ page: p }) => {
+  await create(p, "Trend pullback"); const before = await total(p);
+  await addRule(p, "take 50% at 1R"); await expect.poll(() => total(p)).not.toBe(before); const half = await total(p);
+  await addRule(p, "add 30% at -0.5R"); await expect.poll(() => total(p)).not.toBe(half);
+  await addRule(p, "avoid news 60 minutes"); await addRule(p, "close before news"); await expect(p.getByText("Rules are valid")).toBeVisible();
+  await addRule(p, "take 90% at 2R"); await expect(p.getByText(/add up to 140%/).first()).toBeVisible(); await p.keyboard.press("ControlOrMeta+z"); await p.keyboard.press("ControlOrMeta+z");
+  await p.locator(".cm-content").click(); await p.keyboard.press("ControlOrMeta+a"); await p.keyboard.type('long when ema(9) crosses above ema(21)\nstop 2 * atr(14)\ntarget 3R\ntake 50% at 1R\nadd 40% at -0.4R'); await expect(p.getByText("Rules are valid")).toBeVisible(); await p.waitForTimeout(600);
+  await stage(p, "Replay"); const rows = p.getByRole("complementary", { name: "Trades" }).getByRole("button"); let found = "";
+  for (let i = 0; i < 12 && !found; i++) { await rows.nth(i).click(); const t = await p.locator("text=/after \\d+ bars?, peak/").innerText(); if (/50% taken off early/.test(t)) found = t; }
+  expect(found).toMatch(/taken off early/); await p.waitForTimeout(400); await p.screenshot({ path: "/tmp/shots/partial.png" });
+});
+test("search: refuses simulated prices, runs on real ones, and says plainly what survived", async ({ page: p }) => {
+  await create(p, "Trend pullback"); await p.getByRole("button", { name: "Find for me" }).click(); await expect(p.getByText("This runs on real prices only")).toBeVisible(); await expect(p.getByRole("button", { name: "Search", exact: true })).toHaveCount(0);
+  await p.getByRole("button", { name: "SIM-NAS100" }).click(); await p.getByRole("button", { name: "Bitstamp, 10+ years" }).click(); await p.getByRole("button", { name: /^BTCUSD/ }).click();
+  await p.getByRole("combobox", { name: "Timeframe" }).click(); await p.getByRole("option", { name: "1h" }).click(); await p.getByRole("combobox", { name: "History" }).click(); await p.getByRole("option", { name: "10 years" }).click();
+  await expect(p.getByText(/of prices are loaded/)).toBeVisible({ timeout: 60_000 }); await p.getByRole("radio", { name: /Quick/ }).or(p.getByRole("button", { name: /Quick/ })).first().click(); await p.getByRole("button", { name: "Search", exact: true }).click();
+  await expect(p.getByRole("heading", { name: /Nothing passed|passed every check/ })).toBeVisible({ timeout: 120_000 }); await p.getByText("Show the best that were rejected").click(); await expect(p.getByText(/No better than luck|Failed on the unseen years/).first()).toBeVisible(); await p.screenshot({ path: "/tmp/shots/find.png", fullPage: true });
+  await expect(p.getByText("You have searched this market 1 time.")).toBeVisible(); await p.getByRole("button", { name: "Back to Build" }).click(); await expect(p.getByText(/has no prices from this source before/)).toBeVisible();
+});
+test("several markets: tested one by one, together on one account, then traded as a group", async ({ page: p }) => {
+  await create(p, "Trend pullback"); await stage(p, "Stress test"); await p.getByRole("button", { name: "Several markets" }).or(p.getByRole("radio", { name: "Several markets" })).first().click(); await p.getByRole("button", { name: /^Test \d+ markets/ }).click();
+  await expect(p.getByText(/Profitable on \d of 4 markets/)).toBeVisible({ timeout: 60_000 }); await p.getByRole("combobox", { name: "Most trades open at once" }).click(); await p.getByRole("option", { name: "2", exact: true }).click(); await p.getByRole("button", { name: "Test them together" }).click();
+  await expect(p.getByText("Most open at once")).toBeVisible({ timeout: 30_000 }); await expect(p.getByText(/Average link/)).toBeVisible(); await p.getByRole("button", { name: "Use this group" }).click(); await expect(p.getByRole("button", { name: "Ready to deploy together" })).toBeDisabled(); await p.screenshot({ path: "/tmp/shots/together.png", fullPage: true });
+  await stage(p, "Deploy"); await expect(p.getByRole("radio", { name: /4 markets together/ })).toBeVisible(); await p.getByRole("radio", { name: /4 markets together/ }).click(); await p.screenshot({ path: "/tmp/shots/deploy-group.png" }); await p.getByRole("button", { name: "Start paper trading" }).click(); await p.waitForURL(/\/live/);
+  const g = p.getByRole("region", { name: /Trend pullback, 4 markets/ }); await expect(g).toBeVisible(); await expect(g.getByText(/of at most 2 open/)).toBeVisible(); await expect(g.getByRole("link")).toHaveCount(4); await p.waitForTimeout(1500); await p.screenshot({ path: "/tmp/shots/group.png" });
+  await g.getByRole("button", { name: "Stop group" }).click(); await p.getByRole("button", { name: "Close and stop the group" }).click(); await expect(g).toHaveCount(0);
+});
+test("scanner: finds setups across markets and opens one as a strategy", async ({ page: p }) => {
+  await create(p, "Trend pullback"); await p.goto("/scan"); await expect(p.getByText(/of 20 markets|in 20 markets/)).toBeVisible({ timeout: 60_000 }); await expect(p.getByText(/^(Uptrend|Downtrend|No clear trend), RSI/).first()).toBeVisible(); await p.screenshot({ path: "/tmp/shots/scan.png" });
+  await p.getByRole("combobox", { name: "Look for" }).click(); await p.getByRole("option", { name: "My strategy: Trend pullback" }).first().click(); await expect(p.getByText(/Updates by itself/)).toBeVisible();
+  await p.getByRole("combobox", { name: "Look for" }).click(); await p.getByRole("option", { name: "Any common setup" }).click(); await p.getByRole("button", { name: /^Test .* on / }).first().click(); await p.waitForURL(/\/s\/?\?id=/); await expect(p.locator(".cm-content")).toContainText("stop 2 * atr14"); await total(p);
 });

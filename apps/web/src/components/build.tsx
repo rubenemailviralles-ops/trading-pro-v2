@@ -1,7 +1,7 @@
 "use client";
 import { useQuery } from "@tanstack/react-query";
-import { FUNCTIONS, computeMetrics, learnFromDrawings, translate, type Translation } from "@tp/core";
-import { PencilRuler } from "lucide-react";
+import { FUNCTIONS, NEWS_FROM, computeMetrics, learnFromDrawings, translate, type Translation } from "@tp/core";
+import { PencilRuler, Telescope } from "lucide-react";
 import dynamic from "next/dynamic";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
@@ -18,7 +18,7 @@ import { Button, Input, Loading, Notice, SimulatedNote } from "./ui";
 
 const ScriptEditor = dynamic(() => import("./editor").then((m) => m.ScriptEditor), { ssr: false, loading: () => <Loading>Loading editor</Loading> });
 
-export function Build({ onOpenTrade, onDraw }: { onOpenTrade: (id: number) => void; onDraw: () => void }) {
+export function Build({ onOpenTrade, onDraw, onFind }: { onOpenTrade: (id: number) => void; onDraw: () => void; onFind: () => void }) {
   const w = useWorkspace(), alone = useStandalone(), { data: status } = useQuery({ queryKey: ["status"], queryFn: api.status });
   const [photos, setPhotos] = usePhotos(w.id), canRead = !!status?.ai;
   const [busy, setBusy] = useState(false), [note, setNote] = useState<Translation | null>(null), [before, setBefore] = useState<string | null>(null);
@@ -47,7 +47,7 @@ export function Build({ onOpenTrade, onDraw }: { onOpenTrade: (id: number) => vo
           <textarea id="describe" rows={4} value={w.description} onChange={(e) => w.edit({ description: e.target.value })} onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && w.description.trim()) void write(); }}
             placeholder="Buy when the 9 EMA crosses above the 21 EMA and price is above the 200 EMA on 4h. Short the opposite. Stop 1.5 ATR, target 3R, only London and New York, risk 1%."
             className="block w-full resize-y rounded-sm border border-line2 bg-bg px-3 py-2 leading-relaxed placeholder:text-ink3 hover:border-ink3" />
-          <div className="flex flex-wrap items-start gap-2"><Button onClick={onDraw}><PencilRuler className="size-4" />Draw trades{w.drawings.length > 0 && <span className="num text-ink2">{w.drawings.length}</span>}</Button><Photos photos={photos} onChange={setPhotos} /></div>
+          <div className="flex flex-wrap items-start gap-2"><Button onClick={onDraw}><PencilRuler className="size-4" />Draw trades{w.drawings.length > 0 && <span className="num text-ink2">{w.drawings.length}</span>}</Button><Button onClick={onFind}><Telescope className="size-4" />Find for me</Button><Photos photos={photos} onChange={setPhotos} /></div>
           {photos.length > 0 && !canRead && status && <p className="text-xs text-ink2">{alone ? "Photos are kept here for reference. To have Claude read them, link your server and set ANTHROPIC_API_KEY on it." : "Photos are kept here for reference. Set ANTHROPIC_API_KEY on the server to have Claude read them."} Drawing trades works without it.</p>}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs text-ink3 max-sm:order-2">{status?.ai ? "Read by Claude, then checked by the compiler" : alone ? "Read by the built-in phrase reader" : "Read by the built-in phrase reader. Add ANTHROPIC_API_KEY for free-form descriptions"}</span>
@@ -79,10 +79,10 @@ export function RunState() {
 }
 
 function Preview({ onOpenTrade }: { onOpenTrade: (id: number) => void }) {
-  const { result, loadingBars, errors, stale, barsError, runError, market } = useWorkspace(), tz = usePrefs((s) => s.tz);
+  const { result, loadingBars, errors, stale, barsError, runError, market, bars, script } = useWorkspace(), tz = usePrefs((s) => s.tz);
   const m = useMemo(() => result && computeMetrics(result.trades, result.riskPct, START_EQUITY), [result]);
   if (barsError || runError) return <RunState />;
-  if (!result || !m) return <div className="h-80 p-4 text-ink2" role="status">{errors.length ? "Fix the marked line to see a result." : loadingBars ? "Loading price history" : "Running the backtest"}</div>;
+  if (!result || !m) return <div className="h-80 p-4 text-ink2" role="status">{errors.length ? "Fix the marked line to see a result." : loadingBars ? <>Loading price history{Number(market.period) > 730 && <span className="mt-1 block text-sm text-ink3">Many years of prices can take a few minutes the first time. Finished months are kept, so next time is quick.</span>}</> : "Running the backtest"}</div>;
   if (!m.trades) return <div className="border-b p-4"><p className="font-medium">No trades in this period</p><p className="mt-1 text-ink2">{result.skipped.length ? `Signals fired but were skipped. ${result.skipped[0].why} (${fmtInt(result.skipped[0].count)} times).` : "The entry conditions were never all true at once. Loosen one, or test a longer period."}</p></div>;
   return (
     <div className={cn("transition-opacity", stale && "opacity-55")} aria-busy={stale}>
@@ -93,6 +93,8 @@ function Preview({ onOpenTrade }: { onOpenTrade: (id: number) => void }) {
       </div>
       <div className="px-4 pt-2"><EquityChart trades={result.trades} riskPct={result.riskPct} height={150} compact /></div>
       <p className="px-4 text-xs text-ink3 num">{fmtInt(result.bars)} bars, {fmtSpan(result.to - result.from)}, tested in {result.ms < 10 ? result.ms.toFixed(1) : Math.round(result.ms)} ms</p>
+      {bars && market.source !== "csv" && bars.t[0] > Date.now() - (Number(market.period) - 15) * 86_400_000 && <p className="px-4 pt-1 text-xs text-ink2">{bars.symbol} has no prices from this source before {fmtTime(bars.t[0], tz, "date")}, so the test starts there.</p>}
+      {result.from < NEWS_FROM && /^\s*avoid news/m.test(script) && <p className="px-4 pt-1 text-xs text-ink2">The news calendar starts in 2015. Earlier trades were not filtered.</p>}
       <h2 className="mt-3 border-t px-4 pt-3 text-sm">Latest trades</h2>
       <ul className="pb-3">
         {result.trades.slice(-7).reverse().map((t) => (
@@ -108,7 +110,7 @@ function Preview({ onOpenTrade }: { onOpenTrade: (id: number) => void }) {
 const SYNTAX: [string, string][] = [
   ["fast = ema(close, 20)", "Name a value once, use it anywhere below"], ["ema(close, 50) on 4h", "Read it from a higher timeframe, closed bars only"], ["high[1]", "The previous bar's value"],
   ["long when a crosses above b", "Entry. Fills at the next bar's open"], ["exit long when close < fast", "Close on a condition"],
-  ["stop 2 * atr(14)", "Also: stop 1.5%, or stop at lowest(low, 10)"], ["target 3R", "Also: target 2%, or a price. Leave out to let trades run"], ["trail 2 * atr(14) after 1R", "Stop follows the best price"], ["breakeven at 1R", "Move the stop to entry"],
+  ["stop 2 * atr(14)", "Also: stop 1.5%, or stop at lowest(low, 10)"], ["target 3R", "Also: target 2%, or a price. Leave out to let trades run"], ["trail 2 * atr(14) after 1R", "Stop follows the best price"], ["breakeven at 1R", "Move the stop to entry"], ["take 50% at 1R", "Bank part of the trade there. Up to four lines"], ["add 50% at 1R", "Add to the trade there. The first entry shrinks, so all of it together still risks 1R. Use -0.5R to add on a dip"], ["avoid news 30 minutes", "No entries near Fed decisions, US jobs or US inflation"], ["close before news", "Also be out before them"],
   ["session london, newyork", "Only enter in these sessions"], ["between 09:30 and 16:00 newyork", "Or set a clock window"], ["close at session end", "Never hold past it"], ["exit after 20 bars", "Time stop"], ["max 3 trades per day", "Counted from 00:00 UTC"], ["risk 1%", "Share of the account lost at the stop"],
 ];
 function Reference() {

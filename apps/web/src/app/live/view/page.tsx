@@ -71,9 +71,9 @@ function LiveChart({ d, live, trades, tz }: { d: Deployment; live: Snapshot | nu
     const s = seriesFromBars(d.symbol, d.tf, data.forming ? [...data.closed, data.forming] : data.closed), ms = tfToMs(d.tf);
     // Live trades are stored by time; find where each one falls among the bars on screen.
     const at = (t: number) => { let lo = 0, hi = s.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (s.t[m] <= t) lo = m; else hi = m - 1; } return lo; };
-    const over: OverlayTrade[] = trades.filter((t) => t.exitTime >= s.t[0]).map((t) => ({ ...t, entryIdx: at(t.entryTime), exitIdx: at(t.exitTime), mfeIdx: at(t.mfeIdx * ms), stopPath: t.stopPath.map((x) => ({ idx: at(x.idx * ms), stop: x.stop })) }));
+    const over: OverlayTrade[] = trades.filter((t) => t.exitTime >= s.t[0]).map((t) => ({ ...t, entryIdx: at(t.entryTime), exitIdx: at(t.exitTime), mfeIdx: at(t.mfeIdx * ms), ...(t.fills && { fills: t.fills.map((f) => ({ ...f, idx: at(f.time) })) }), stopPath: t.stopPath.map((x) => ({ idx: at(x.idx * ms), stop: x.stop })) }));
     const p = live?.position;
-    if (p) over.push({ id: -1, side: p.side, entryIdx: at(p.entryTime), exitIdx: Infinity, entry: p.entry, exit: p.entry, initialStop: p.initialStop, target: p.target, risk: p.risk, r: p.r, mfePrice: p.entry, mfeIdx: 0, stopPath: [{ idx: at(p.entryTime), stop: p.initialStop }, ...(p.stop !== p.initialStop ? [{ idx: s.length - 1, stop: p.stop }] : [])] });
+    if (p) over.push({ id: -1, side: p.side, entryIdx: at(p.entryTime), exitIdx: Infinity, entry: p.entry, exit: p.entry, initialStop: p.initialStop, target: p.target, risk: p.risk, r: p.r, live: true, mfePrice: p.entry, mfeIdx: 0, stopPath: [{ idx: at(p.entryTime), stop: p.initialStop }, ...(p.stop !== p.initialStop ? [{ idx: s.length - 1, stop: p.stop }] : [])] });
     chart.current.load(s, st ? st.plot(s).map(({ def: { e: _e, ...def }, values }) => ({ ...def, values })) : [], over, s.length - 1, loaded.current);
     loaded.current = true;
   }, [data, trades, live?.position, st, d.symbol, d.tf]);

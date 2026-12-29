@@ -31,6 +31,7 @@ export const config = {
   aiModel: env.AI_MODEL ?? "claude-sonnet-5-6",
   urls: {
     binanceLive: env.BINANCE_LIVE_URL ?? "https://fapi.binance.com",
+    bitstamp: env.BITSTAMP_URL ?? "https://www.bitstamp.net",
     binanceTest: env.BINANCE_TEST_URL ?? "https://demo-fapi.binance.com",
     alpacaFeed: env.ALPACA_FEED ?? "iex",
   },

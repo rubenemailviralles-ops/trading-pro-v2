@@ -22,15 +22,17 @@ export interface ServerDeps {
 const tf = z.enum(TIMEFRAMES);
 const costs = z.object({ commissionBps: z.number().min(0).max(200), slippageBps: z.number().min(0).max(200) });
 const symbol = z.string().trim().regex(/^[A-Za-z0-9._-]{1,30}$/, "That symbol has characters no market uses");
+const basket = z.object({ symbols: z.array(symbol).max(40), maxOpen: z.number().int().min(1).max(40) }).nullable();
 const strategyBody = z.object({
   name: z.string().trim().min(1).max(80), description: z.string().max(5000).default(""), script: z.string().max(20_000),
   source: z.string().max(20), symbol, tf, costs,
+  basket: basket.default(null),
   drawings: z.array(z.object({ id: z.string().max(64), side: z.enum(["long", "short"]), t: z.number(), entry: z.number().positive(), stop: z.number().positive(), target: z.number().positive().nullable(), note: z.string().max(200), source: z.string().max(20), symbol: z.string().max(30), tf: z.string().max(4) })).max(200).default([]),
   summary: z.object({ trades: z.number(), totalR: z.number(), winRate: z.number(), profitFactor: z.number().nullable(), maxDrawdownR: z.number(), from: z.number(), to: z.number(), curve: z.array(z.number()).max(120) }).nullable().default(null),
 });
 const deployBody = z.object({
   strategyId: z.string().max(64).optional(), name: z.string().trim().min(1).max(80), script: z.string().max(20_000).default(""), mode: z.enum(["script", "webhook"]),
-  source: z.enum(["demo", "binance", "oanda", "alpaca"]), symbol, tf, costs, connectionId: z.string().max(64).nullable(),
+  source: z.enum(["demo", "binance", "bitstamp", "oanda", "alpaca"]), symbol, tf, costs, connectionId: z.string().max(64).nullable(),
   riskPct: z.number().positive().max(10), maxDailyLossR: z.number().positive().max(100), startEquity: z.number().positive().max(1e9), confirm: z.string().max(80).optional(),
   expected: z.object({ trades: z.number(), avgR: z.number(), stdR: z.number(), winRate: z.number(), tradesPerWeek: z.number() }).nullable().optional(),
 });
@@ -133,6 +135,14 @@ export function createServer(d: ServerDeps): Hono {
     const x = deployBody.parse(await c.req.json());
     if (x.mode === "script") { const r = compile(x.script); if (!r.ok) throw new AppError(`Line ${r.errors[0].line}: ${r.errors[0].message}`); }
     return c.json(d.manager.deploy(x));
+  });
+  app.post("/deployments/together", async (c) => {
+    const raw = await c.req.json(), x = deployBody.parse({ ...raw, symbol: raw?.markets?.[0]?.symbol });
+    const t = z.object({ markets: z.array(z.object({ symbol, costs, expected: deployBody.shape.expected })).min(2, "Pick at least two markets").max(40), maxOpen: z.number().int().min(1).max(40) }).parse(raw);
+    if (x.mode !== "script") throw new AppError("TradingView alerts trade one market each");
+    if (new Set(t.markets.map((m) => m.symbol)).size !== t.markets.length) throw new AppError("The same market is listed twice");
+    const r = compile(x.script); if (!r.ok) throw new AppError(`Line ${r.errors[0].line}: ${r.errors[0].message}`);
+    return c.json(await d.manager.deployTogether(x, t));
   });
   app.post("/deployments/stop-all", async (c) => c.json(await d.manager.stopAll()));
   app.get("/deployments/:id", (c) => {

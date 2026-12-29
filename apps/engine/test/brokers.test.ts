@@ -74,3 +74,31 @@ test("Binance: if the stop is refused the entry is closed immediately", async ()
   await expect(new BinanceBroker({ env: "practice", keyId: "k", secret: "s" }, m.f).open({ ...req, symbol: "BTCUSDT", qty: 0.01, stop: 63000, target: null })).rejects.toThrow(/closed straight away/);
   expect(Object.fromEntries(m.sent("POST /fapi/v1/order")[1].q)).toMatchObject({ side: "SELL", reduceOnly: "true" });
 });
+
+test("Binance: a partial resizes the stop, new one first; an unprotected add is undone", async () => {
+  let id = 0, refuse = false, held = "0.010";
+  const m = mock({ ...base, "GET /fapi/v3/positionRisk": () => (id ? [{ positionAmt: held }] : []), "POST /fapi/v1/order": (_b: string, u: URL) => ({ avgPrice: "65000", executedQty: u.searchParams.get("quantity"), status: "FILLED" }), "POST /fapi/v1/algoOrder": () => (refuse ? new Response(JSON.stringify({ code: -1, msg: "no" }), { status: 400 }) : { algoId: ++id }) });
+  const b = new BinanceBroker({ env: "practice", keyId: "k", secret: "s" }, m.f), o = await b.open({ ...req, symbol: "BTCUSDT", qty: 0.01, stop: 63000, target: 70000 });
+  const from = m.calls.length, r = await b.leg(o.ref, { kind: "take", side: "long", qty: 0.0056, before: 0.01, stop: 64000, target: 70000, clientId: "tp-abc-2" });
+  expect(r).toMatchObject({ qty: 0.005, price: 65000 }); expect(r.ref.qty).toBe("0.005");
+  const seq = m.calls.slice(from); expect(seq.map((c) => c.key.split("/").at(-1))).toEqual(["order", "algoOrder", "algoOrder", "algoOrder", "algoOrder"]); expect(Object.fromEntries(seq[0].q)).toMatchObject({ side: "SELL", reduceOnly: "true", quantity: "0.005" });
+  expect(seq.slice(1).map((c) => c.key.split(" ")[0])).toEqual(["POST", "DELETE", "POST", "DELETE"]); expect(Object.fromEntries(seq[1].q)).toMatchObject({ type: "STOP_MARKET", quantity: "0.005", triggerPrice: "64000.0" });
+  expect((await b.leg(r.ref, { kind: "take", side: "long", qty: 0.0004, before: 0.005, stop: 64000, target: null, clientId: "x" })).qty).toBe(0);
+  refuse = true; await expect(b.leg(r.ref, { kind: "add", side: "long", qty: 0.003, before: 0.005, stop: 64000, target: null, clientId: "tp-abc-3" })).rejects.toThrow(/add was closed straight away/);
+  expect(m.sent("POST /fapi/v1/order").slice(-2).map((c) => [c.q.get("side"), c.q.get("quantity")])).toEqual([["BUY", "0.003"], ["SELL", "0.003"]]);
+});
+test("OANDA: partial close by units, an add is a second protected trade, and the last exit price is the real one", async () => {
+  const A = "/v3/accounts/1", T = (id: string, units: string, state = "OPEN", x = {}) => ({ trade: { id, price: "1.1", initialUnits: "1000", currentUnits: units, state, ...x } });
+  let shut = false;
+  const m = mock({
+    [`GET ${A}/instruments`]: { instruments: [{ displayPrecision: 5, tradeUnitsPrecision: 0, minimumTradeSize: "1" }] }, [`POST ${A}/orders`]: { orderFillTransaction: { tradeOpened: { tradeID: "8", units: "500", price: "1.12" } } },
+    [`GET ${A}/trades/7`]: () => (shut ? T("7", "0", "CLOSED", { averageClosePrice: "1.115", closeTime: "2025-01-06T10:00:00Z", closingTransactionIDs: ["20", "31"] }) : T("7", "500")), [`GET ${A}/trades/8`]: () => (shut ? T("8", "0", "CLOSED", { averageClosePrice: "1.105", closeTime: "2025-01-06T09:59:59Z", closingTransactionIDs: ["30"] }) : T("8", "500")),
+    [`PUT ${A}/trades/7/close`]: { orderFillTransaction: { price: "1.13" } }, [`PUT ${A}/trades/8/close`]: { orderFillTransaction: { price: "1.14" } }, [`PUT ${A}/trades/7/orders`]: {}, [`PUT ${A}/trades/8/orders`]: {}, [`GET ${A}/transactions/31`]: { transaction: { price: "1.1049" } },
+  });
+  const b = new OandaBroker({ env: "practice", token: "t", accountId: "1" }, m.f), leg = { side: "long" as const, before: 1000, stop: 1.09, target: null, clientId: "c" };
+  expect(await b.leg({ id: "7", symbol: "EUR_USD" }, { ...leg, kind: "take", qty: 400.7 })).toMatchObject({ qty: 400, price: 1.13 }); expect(JSON.parse(m.sent(`PUT ${A}/trades/7/close`)[0].body)).toEqual({ units: "400" });
+  const a = await b.leg({ id: "7", symbol: "EUR_USD" }, { ...leg, kind: "add", qty: 500 }); expect(a.ref.id).toBe("7,8"); expect(JSON.parse(m.sent(`POST ${A}/orders`)[0].body).order.stopLossOnFill.price).toBe("1.09000");
+  await b.moveStop(a.ref, 1.1); expect(m.calls.filter((c) => c.key.endsWith("/orders") && c.key.startsWith("PUT"))).toHaveLength(2);
+  expect((await b.close(a.ref)).price).toBeCloseTo(1.135); shut = true; expect(await b.status(a.ref)).toMatchObject({ open: false, price: 1.1049 });
+  expect(await b.recoverLeg({ id: "7", symbol: "EUR_USD" }, { ...leg, kind: "take", qty: 1 })).toMatchObject({ qty: 1000 });
+});

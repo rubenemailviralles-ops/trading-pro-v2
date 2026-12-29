@@ -1,6 +1,6 @@
 "use client";
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Activity, Bell, Cable, ListTree } from "lucide-react";
+import { Activity, Bell, Cable, ListTree, Radar } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
@@ -39,7 +39,7 @@ function useStream(enabled: boolean): boolean {
   return up;
 }
 
-const NAV = [["/", "Strategies", ListTree], ["/live", "Live", Activity], ["/connections", "Connections", Cable]] as const;
+const NAV = [["/", "Strategies", ListTree], ["/scan", "Scanner", Radar], ["/live", "Live", Activity], ["/connections", "Connections", Cable]] as const;
 const isOn = (href: string, path: string) => (href === "/" ? path === "/" || path === "/s" : path.startsWith(href));
 
 function Shell({ children }: { children: ReactNode }) {
@@ -68,7 +68,7 @@ function Shell({ children }: { children: ReactNode }) {
       {!up && linked && <div role="alert" className="shrink-0 border-b border-down/40 bg-down/10 px-4 py-1.5 text-sm">Your server can&apos;t be reached, or you need to <Link href="/connections" className="underline">sign in again</Link>. Running strategies keep trading there either way.</div>}
       {!up && !linked && <div role="alert" className="shrink-0 border-b border-down/40 bg-down/10 px-4 py-1.5 text-sm">The engine isn&apos;t reachable. Live prices and backtest data are paused; this page reconnects by itself. If it stays like this, start the engine with <code className="font-mono text-xs">npm run dev</code>.</div>}
       <main className="min-h-0 flex-1 overflow-auto overscroll-contain">{children}</main>
-      {!inside && <nav aria-label="Main" className="grid shrink-0 grid-cols-3 border-t bg-panel pb-[env(safe-area-inset-bottom)] md:hidden">
+      {!inside && <nav aria-label="Main" className="grid shrink-0 grid-cols-4 border-t bg-panel pb-[env(safe-area-inset-bottom)] md:hidden">
         {NAV.map(([href, label, Icon]) => { const on = isOn(href, path); return <Link key={href} href={href} aria-current={on ? "page" : undefined} className={cn("relative flex h-14 flex-col items-center justify-center gap-0.5 text-xs text-ink3 active:bg-raised", on && "font-medium text-ink")}><Icon className="size-5" strokeWidth={on ? 2.2 : 1.7} />{label}{href === "/live" && open && <i className={cn("absolute top-2 left-[calc(50%+10px)] size-2 rounded-full", real ? "bg-live" : "bg-sel")} />}</Link>; })}
       </nav>}
     </div>
