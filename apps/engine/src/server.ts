@@ -25,6 +25,7 @@ const symbol = z.string().trim().regex(/^[A-Za-z0-9._-]{1,30}$/, "That symbol ha
 const strategyBody = z.object({
   name: z.string().trim().min(1).max(80), description: z.string().max(5000).default(""), script: z.string().max(20_000),
   source: z.string().max(20), symbol, tf, costs,
+  drawings: z.array(z.object({ id: z.string().max(64), side: z.enum(["long", "short"]), t: z.number(), entry: z.number().positive(), stop: z.number().positive(), target: z.number().positive().nullable(), note: z.string().max(200), source: z.string().max(20), symbol: z.string().max(30), tf: z.string().max(4) })).max(200).default([]),
   summary: z.object({ trades: z.number(), totalR: z.number(), winRate: z.number(), profitFactor: z.number().nullable(), maxDrawdownR: z.number(), from: z.number(), to: z.number(), curve: z.array(z.number()).max(120) }).nullable().default(null),
 });
 const deployBody = z.object({
@@ -48,7 +49,9 @@ export function createServer(d: ServerDeps): Hono {
     console.error(e);
     return c.json({ error: e.message || "The engine hit an unexpected error" }, 500);
   });
-  app.use(bodyLimit({ maxSize: 1_000_000 }));
+  // Only the route that takes photos accepts large requests.
+  const small = bodyLimit({ maxSize: 1_000_000 }), large = bodyLimit({ maxSize: 12_000_000 });
+  app.use((c, next) => (c.req.path === "/translate" ? large : small)(c, next));
 
   // The only route reachable without the engine token. Each deployment has its own unguessable address.
   app.post("/hooks/tradingview/:token", async (c) => {
@@ -74,10 +77,16 @@ export function createServer(d: ServerDeps): Hono {
     return c.body(a.buffer as ArrayBuffer, 200, { "Content-Type": "application/octet-stream" });
   });
   app.post("/translate", async (c) => {
-    const { text } = z.object({ text: z.string().trim().min(3, "Describe the strategy first").max(5000) }).parse(await c.req.json());
+    const { text, photos, seen } = z.object({
+      text: z.string().trim().max(5000), photos: z.array(z.string().max(3_000_000).regex(/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/, "Photos must be JPEG")).max(8).default([]), seen: z.array(z.string().max(300)).max(12).default([]),
+    }).parse(await c.req.json());
+    if (text.length < 3 && !photos.length) throw new AppError("Describe the strategy or add a chart photo first");
     if (!d.anthropicKey) return c.json(translate(text));
-    try { return c.json(await translateWithAi(text, d.anthropicKey, d.aiModel)); }
-    catch (e) { const t = translate(text); return c.json({ ...t, assumptions: [`The AI model was unavailable (${(e as Error).message}), so this came from the built-in reader`, ...t.assumptions] }); }
+    try { return c.json(await translateWithAi(text, d.anthropicKey, d.aiModel, fetch, photos, seen)); }
+    catch (e) {
+      // Photos can't be read without the model, so say so rather than guess.
+      if (photos.length) throw new AppError(`Claude could not read the photos: ${(e as Error).message}`, 502);
+      const t = translate(text); return c.json({ ...t, assumptions: [`The AI model was unavailable (${(e as Error).message}), so this came from the built-in reader`, ...t.assumptions] }); }
   });
 
   app.get("/strategies", (c) => c.json(d.db.strategies()));

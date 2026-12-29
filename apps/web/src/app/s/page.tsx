@@ -19,13 +19,14 @@ const STAGES = [["build", "Build", PencilLine], ["replay", "Replay", CirclePlay]
 const load = { replay: () => import("@/components/replay"), analyze: () => import("@/components/analytics/dashboard"), stress: () => import("@/components/stress"), deploy: () => import("@/components/deploy") };
 const Replay = dynamic(() => load.replay().then((m) => m.Replay), { ssr: false, loading: () => <Loading /> }), Dashboard = dynamic(() => load.analyze().then((m) => m.Dashboard), { ssr: false, loading: () => <Loading /> });
 const Stress = dynamic(() => load.stress().then((m) => m.Stress), { ssr: false, loading: () => <Loading /> }), Deploy = dynamic(() => load.deploy().then((m) => m.Deploy), { ssr: false, loading: () => <Loading /> });
+const DrawTrades = dynamic(() => import("@/components/draw").then((m) => m.DrawTrades), { ssr: false, loading: () => <Loading /> });
 type Stage = (typeof STAGES)[number][0];
 
 export default function Page() { return <Suspense fallback={<Loading />}><ById /></Suspense>; }
 function ById() { const id = useSearchParams().get("id") ?? ""; return <Workspace key={id} id={id} />; }
 
 function Workspace({ id }: { id: string }) {
-  const router = useRouter(), q = useSearchParams().get("view"), stage: Stage = STAGES.some(([s]) => s === q) ? (q as Stage) : "build";
+  const router = useRouter(), q = useSearchParams().get("view"), drawing = q === "draw", stage: Stage = STAGES.some(([s]) => s === q) ? (q as Stage) : "build";
   const { data, error, refetch } = useQuery({ queryKey: ["strategy", id], queryFn: () => api.strategy(id), staleTime: 0, gcTime: 0 });
   const w = useWorkspace(), [focus, setFocus] = useState<number | null>(null), ready = w.id === id;
   useEffect(() => { if (data && useWorkspace.getState().id !== id) useWorkspace.getState().open(data); }, [data, id]);
@@ -47,10 +48,10 @@ function Workspace({ id }: { id: string }) {
         <nav className="ml-auto hidden self-stretch md:flex" aria-label="Strategy stages">{STAGES.map(([s, label]) => <button key={s} type="button" aria-current={stage === s ? "step" : undefined} onClick={() => show(s)} className={cn("border-b-2 border-transparent px-3 py-2 text-sm whitespace-nowrap text-ink2 short:px-2 hover:text-ink", stage === s && "border-ink text-ink")}>{label}</button>)}</nav>
       </div>
       <div className="min-h-0 flex-1 overflow-auto overscroll-contain">
-        {stage === "build" ? <Build onOpenTrade={openTrade} /> : stage === "replay" ? <Replay focus={focus} onFocused={focused} /> : stage === "deploy" ? <Deploy /> : stage === "stress" ? <Stress onApplied={() => show("build")} />
+        {drawing ? <DrawTrades onDone={() => show("build")} /> : stage === "build" ? <Build onOpenTrade={openTrade} onDraw={() => router.replace(strategyHref(id, "draw"), { scroll: false })} /> : stage === "replay" ? <Replay focus={focus} onFocused={focused} /> : stage === "deploy" ? <Deploy /> : stage === "stress" ? <Stress onApplied={() => show("build")} />
           : w.barsError || w.runError ? <RunState /> : w.result ? <div className={cn("transition-opacity", w.stale && "opacity-60")}><Dashboard simulated={w.market.source === "demo"} trades={w.result.trades} riskPct={w.result.riskPct} tfMs={tfToMs(w.market.tf)} onOpenTrade={openTrade} /></div> : <Loading>{w.errors.length ? "Fix the rules under Build to see results" : w.loadingBars ? "Loading price history" : "Running the backtest"}</Loading>}
       </div>
-      {stage === "build" && <ResultStrip />}
+      {stage === "build" && !drawing && <ResultStrip />}
       <nav aria-label="Strategy stages" className="grid shrink-0 grid-cols-5 border-t bg-panel pb-[env(safe-area-inset-bottom)] md:hidden">
         {STAGES.map(([s, label, Icon]) => <button key={s} type="button" aria-current={stage === s ? "step" : undefined} onClick={() => show(s)} className={cn("flex h-14 flex-col items-center justify-center gap-0.5 text-xs text-ink3 active:bg-raised", stage === s && "font-medium text-ink")}><Icon className="size-5" strokeWidth={stage === s ? 2.2 : 1.7} />{label === "Stress test" ? "Stress" : label}</button>)}
       </nav>

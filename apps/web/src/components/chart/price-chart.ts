@@ -4,7 +4,7 @@
  */
 import type { BarSeries } from "@tp/core";
 import {
-  CandlestickSeries, ColorType, CrosshairMode, HistogramSeries, LineSeries, LineStyle, createChart, type CandlestickData, type HistogramData, type IChartApi, type ISeriesApi, type LineData, type UTCTimestamp, type WhitespaceData,
+  CandlestickSeries, ColorType, CrosshairMode, HistogramSeries, LineSeries, LineStyle, createChart, type CandlestickData, type HistogramData, type IChartApi, type ISeriesApi, type ISeriesPrimitive, type LineData, type Logical, type Time, type UTCTimestamp, type WhitespaceData,
 } from "lightweight-charts";
 import type { PlotData } from "@/lib/backtest.worker";
 import { decimals, fmtTime } from "@/lib/format";
@@ -114,6 +114,13 @@ export class PriceChart {
     const len = exitIdx - entryIdx, pad = Math.max(30, len * 0.6), b = this.overlay.base;
     this.chart.timeScale().setVisibleLogicalRange({ from: entryIdx - b - pad, to: exitIdx - b + Math.max(14, pad * 0.5) });
   }
+  attach(p: ISeriesPrimitive<Time>) { this.candles.attachPrimitive(p); }
+  xOf(i: number): number { return this.chart.timeScale().logicalToCoordinate((i - this.overlay.base) as Logical) ?? -9999; }
+  yOf(price: number): number { return this.candles.priceToCoordinate(price) ?? -9999; }
+  priceAt(y: number): number | null { return this.candles.coordinateToPrice(y); }
+  barAtX(x: number): number { const l = this.chart.timeScale().coordinateToLogical(x); return l === null ? -1 : Math.round(l) + this.overlay.base; }
+  /** Holds the view still while something on it is being dragged. */
+  freeze(on: boolean) { this.chart.applyOptions({ handleScroll: !on, handleScale: !on }); }
   select(id: number | null) { this.overlay.selected = id; this.overlay.refresh(); }
   destroy() { this.chart.remove(); }
 }

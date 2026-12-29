@@ -1,4 +1,4 @@
-import type { Bar, BarSeries, Costs, ExitReason, Side, Timeframe, Trade, Translation } from "@tp/core";
+import type { Bar, BarSeries, Costs, DrawnTrade, ExitReason, Side, Timeframe, Trade, Translation } from "@tp/core";
 import { saveLink, serverLink } from "./link";
 import { STATIC } from "./links";
 
@@ -27,6 +27,7 @@ const json = async <T,>(method: string, path: string, body?: unknown): Promise<T
 export interface Strategy {
   id: string; name: string; description: string; script: string; source: string; symbol: string; tf: Timeframe; costs: Costs;
   summary: { trades: number; totalR: number; winRate: number; profitFactor: number | null; maxDrawdownR: number; from: number; to: number; curve: number[] } | null;
+  drawings?: DrawnTrade[];
   createdAt: number; updatedAt: number;
 }
 export interface Version { id: number; at: number; note: string; script: string; symbol: string; tf: string; summary: Strategy["summary"] }
@@ -57,7 +58,7 @@ export const api = {
   saveVersion: (id: string, note: string, script: string) => json<Version>("POST", `/strategies/${id}/versions`, { note, script }),
   deleteVersion: (id: string, v: number) => json("DELETE", `/strategies/${id}/versions/${v}`),
   annotate: (id: string, seq: number, note: string, tags: string[]) => json<LiveTrade>("PUT", `/deployments/${id}/trades/${seq}`, { note, tags }),
-  translate: (text: string) => json<Translation>("POST", "/translate", { text }),
+  translate: (text: string, photos: string[] = [], seen: string[] = []) => json<Translation>("POST", "/translate", { text, photos, seen }),
   async bars(source: string, symbol: string, tf: Timeframe, from: number, to: number, signal?: AbortSignal): Promise<BarSeries> {
     const a = new Float64Array(await (await raw("GET", `/bars?${new URLSearchParams({ source, symbol, tf, from: String(from), to: String(to) })}`, undefined, signal)).arrayBuffer());
     const n = a.length / 6, col = (k: number) => a.slice(k * n, (k + 1) * n);

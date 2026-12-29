@@ -69,6 +69,12 @@ npm start
 
 On a phone or tablet, open the app and choose "Add to Home Screen" to install it.
 
+### Teach it by drawing
+
+In **Build**, choose **Draw trades**. Pick Long or Short, tap a bar, then drag the dots to set entry, stop and target. Mark 10 or more trades you would have taken, including losers, and choose **Learn the rules**. The app checks which known setups, trends and sessions those spots share, compared with how often each occurs anyway, then writes the rules for you to test. If the drawings share nothing it says so. It recognises a fixed library of setups, so an unusual idea is better described in words.
+
+**Add photos** takes up to 8 chart pictures per strategy. They stay in that browser. Reading them needs a server with `ANTHROPIC_API_KEY`: **Write the rules** then sends the photos and your description to Claude. Without a key they are kept for reference only.
+
 ### The rules
 
 ```

@@ -1,10 +1,12 @@
 /** SQLite through Node's built-in driver, so there is nothing native to install. */
 import { DatabaseSync } from "node:sqlite";
-import type { Position, Trade, Timeframe, Costs } from "@tp/core";
+import type { DrawnTrade, Position, Trade, Timeframe, Costs } from "@tp/core";
 
 export interface StrategyRow {
   id: string; name: string; description: string; script: string;
   source: string; symbol: string; tf: Timeframe; costs: Costs;
+  /** Example trades the user drew on the chart. */
+  drawings?: DrawnTrade[];
   /** Headline of the latest backtest, for the library page. */
   summary: { trades: number; totalR: number; winRate: number; profitFactor: number | null; maxDrawdownR: number; from: number; to: number; curve: number[] } | null;
   createdAt: number; updatedAt: number;

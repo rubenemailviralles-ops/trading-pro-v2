@@ -34,3 +34,9 @@ test("notifications: each channel gets its own format, only for chosen events, a
   expect(db.events()[0].title).toBe("Notification to Broken one failed");
   expect(channelInput.safeParse({ type: "webhook", label: "x", kinds: ["closed"], url: "http://plain.example" }).success).toBe(false);
 });
+test("photos and drawn trades are sent to Claude, and unreadable photos are never silently replaced by a guess", async () => {
+  let sent: { messages: { content: { type: string; source?: { data: string; media_type: string }; text?: string }[] }[] } | null = null;
+  const t = await translateWithAi("", "k", "m", async (_u, i) => { sent = JSON.parse(String(i!.body)); return reply('{"script":"long when close > ema(20)\\nstop 1%"}'); }, ["data:image/jpeg;base64,AAAA", "data:image/jpeg;base64,BBBB"], ["RSI crosses back through 30 (8 of 9 drawn trades)"]);
+  const c = sent!.messages[0].content; expect(t.by).toBe("ai"); expect(c.map((x) => x.type)).toEqual(["image", "image", "text"]); expect(c[1].source).toMatchObject({ data: "BBBB", media_type: "image/jpeg" }); expect(c[2].text).toMatch(/8 of 9 drawn/);
+  await expect(translateWithAi("", "k", "m", async () => reply("no"), ["data:image/jpeg;base64,AAAA"])).rejects.toThrow(/did not compile/);
+});

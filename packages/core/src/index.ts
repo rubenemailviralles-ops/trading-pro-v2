@@ -10,6 +10,7 @@ export * from "./engine/backtest";
 export * from "./analytics";
 export * from "./analytics/insights";
 export * from "./robust";
+export * from "./learn";
 export * from "./translate";
 export * from "./demo";
 export * from "./csv";

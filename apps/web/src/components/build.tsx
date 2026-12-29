@@ -1,6 +1,7 @@
 "use client";
 import { useQuery } from "@tanstack/react-query";
-import { FUNCTIONS, computeMetrics, translate, type Translation } from "@tp/core";
+import { FUNCTIONS, computeMetrics, learnFromDrawings, translate, type Translation } from "@tp/core";
+import { PencilRuler } from "lucide-react";
 import dynamic from "next/dynamic";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
@@ -9,6 +10,7 @@ import { cn, fmtInt, fmtNum, fmtPct, fmtR, fmtSpan, fmtTime, tone } from "@/lib/
 import { useStandalone } from "@/lib/link";
 import { START_EQUITY, usePrefs, useWorkspace } from "@/lib/store";
 import { EquityChart } from "./analytics/equity";
+import { Photos, usePhotos } from "./photos";
 import { PineButton } from "./pine";
 import { Versions } from "./versions";
 import { RRuler } from "./r-ruler";
@@ -16,15 +18,22 @@ import { Button, Input, Loading, Notice, SimulatedNote } from "./ui";
 
 const ScriptEditor = dynamic(() => import("./editor").then((m) => m.ScriptEditor), { ssr: false, loading: () => <Loading>Loading editor</Loading> });
 
-export function Build({ onOpenTrade }: { onOpenTrade: (id: number) => void }) {
+export function Build({ onOpenTrade, onDraw }: { onOpenTrade: (id: number) => void; onDraw: () => void }) {
   const w = useWorkspace(), alone = useStandalone(), { data: status } = useQuery({ queryKey: ["status"], queryFn: api.status });
+  const [photos, setPhotos] = usePhotos(w.id), canRead = !!status?.ai;
   const [busy, setBusy] = useState(false), [note, setNote] = useState<Translation | null>(null), [before, setBefore] = useState<string | null>(null);
   const write = async () => {
     setBusy(true);
     try {
       let t: Translation;
       // The built-in reader also runs here, so writing rules works even while the engine is down.
-      try { t = await api.translate(w.description); } catch { t = translate(w.description); }
+      try {
+        const { source, symbol, tf } = w.market, mine = w.drawings.filter((d) => d.source === source && d.symbol === symbol && d.tf === tf);
+        let seen: string[] = [];
+        if (canRead && w.bars && mine.length >= 3) try { const l = learnFromDrawings(w.bars, mine); seen = [...l.found.map((f) => `${f.say} (${f.hits} of ${f.of} drawn trades)`), `Typical stop ${l.stopAtr} x ATR(14)`, l.targetR ? `Typical target ${l.targetR}R` : "No fixed target"]; } catch { /* nothing usable drawn here */ }
+        t = await api.translate(w.description, canRead ? photos.map((p) => p.data) : [], seen);
+        if (photos.length && t.by === "rules") t = { ...t, unread: [...t.unread, `${photos.length} ${photos.length === 1 ? "photo" : "photos"}`] };
+      } catch (e) { if (canRead && photos.length) throw e; t = translate(w.description); }
       setBefore(w.script); setNote(t);
       const name = /^\s*strategy\s+"([^"]+)"/m.exec(t.script)?.[1];
       w.edit({ script: t.script, ...(name && /^(New|Untitled) strategy$/.test(w.name) ? { name } : {}) });
@@ -38,9 +47,11 @@ export function Build({ onOpenTrade }: { onOpenTrade: (id: number) => void }) {
           <textarea id="describe" rows={4} value={w.description} onChange={(e) => w.edit({ description: e.target.value })} onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && w.description.trim()) void write(); }}
             placeholder="Buy when the 9 EMA crosses above the 21 EMA and price is above the 200 EMA on 4h. Short the opposite. Stop 1.5 ATR, target 3R, only London and New York, risk 1%."
             className="block w-full resize-y rounded-sm border border-line2 bg-bg px-3 py-2 leading-relaxed placeholder:text-ink3 hover:border-ink3" />
+          <div className="flex flex-wrap items-start gap-2"><Button onClick={onDraw}><PencilRuler className="size-4" />Draw trades{w.drawings.length > 0 && <span className="num text-ink2">{w.drawings.length}</span>}</Button><Photos photos={photos} onChange={setPhotos} /></div>
+          {photos.length > 0 && !canRead && status && <p className="text-xs text-ink2">{alone ? "Photos are kept here for reference. To have Claude read them, link your server and set ANTHROPIC_API_KEY on it." : "Photos are kept here for reference. Set ANTHROPIC_API_KEY on the server to have Claude read them."} Drawing trades works without it.</p>}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs text-ink3 max-sm:order-2">{status?.ai ? "Read by Claude, then checked by the compiler" : alone ? "Read by the built-in phrase reader" : "Read by the built-in phrase reader. Add ANTHROPIC_API_KEY for free-form descriptions"}</span>
-            <Button variant="primary" className="max-sm:w-full" busy={busy} disabled={w.description.trim().length < 3} onClick={() => void write()}>Write the rules</Button>
+            <Button variant="primary" className="max-sm:w-full" busy={busy} disabled={w.description.trim().length < 3 && !(canRead && photos.length)} onClick={() => void write()}>Write the rules</Button>
           </div>
           {note && (note.unread.length > 0 || note.assumptions.length > 0) && (
             <Notice kind={note.unread.length ? "warn" : "info"} action={<span className="flex shrink-0 gap-3 text-sm">{before !== null && before !== w.script && <button type="button" className="text-sel hover:underline" onClick={() => { w.edit({ script: before }); setNote(null); }}>Undo</button>}<button type="button" className="text-sel hover:underline" onClick={() => setNote(null)}>Dismiss</button></span>}>

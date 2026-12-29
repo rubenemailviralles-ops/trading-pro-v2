@@ -18,7 +18,7 @@ test("every screen fits every device, by touch", async ({ page: p }) => {
   await p.goto("/"); const add = p.getByRole("button", { name: /^New( strategy)?$/ }), first = p.getByRole("button", { name: "Write your first strategy" }); await expect(add.or(first).first()).toBeVisible(); if (await add.first().isVisible()) await add.first().tap(); await p.getByRole("button", { name: /^Trend pullback/ }).last().tap(); await p.waitForURL(/\/s\/?\?id=/); const u = new URL(p.url()), s = `/s?id=${u.searchParams.get("id")}`;
   for (const [device, [width, height]] of Object.entries(SIZES)) {
     await p.setViewportSize({ width, height });
-    for (const path of ["/", `${s}&view=build`, `${s}&view=replay`, `${s}&view=analyze`, `${s}&view=stress`, `${s}&view=deploy`, "/live", "/connections"]) {
+    for (const path of ["/", `${s}&view=build`, `${s}&view=replay`, `${s}&view=analyze`, `${s}&view=stress`, `${s}&view=deploy`, `${s}&view=draw`, "/live", "/connections"]) {
       await p.goto(path); await p.waitForTimeout(1300);
       if (path.includes("replay")) { const b = await p.getByRole("button", { name: "Play", exact: true }).boundingBox(); expect(b && b.y + b.height <= height, `${device}: play button is on screen`).toBe(true); }
       expect(await audit(p), `${device} ${path.replace(s, "strategy")}`).toEqual([]);

@@ -112,7 +112,7 @@ test("files: import a price CSV, export and re-import a strategy", async ({ page
   await create(p);
   let x = 100; const csv = ["time,open,high,low,close,Volume"]; for (let i = 0; i < 3000; i++) { const c = x + Math.sin(i / 9) * 0.6 + Math.sin(i * 7) * 0.2; csv.push(`${1735689600 + i * 3600},${x},${Math.max(x, c) + 0.1},${Math.min(x, c) - 0.1},${c},5`); x = c; }
   await p.getByRole("button", { name: "SIM-NAS100" }).click(); await p.getByRole("button", { name: "Your own CSV" }).click();
-  await p.locator('input[type="file"]').setInputFiles({ name: "OANDA_GOLD, 60.csv", mimeType: "text/csv", buffer: Buffer.from(csv.join("\n")) });
+  await p.getByLabel("CSV file").setInputFiles({ name: "OANDA_GOLD, 60.csv", mimeType: "text/csv", buffer: Buffer.from(csv.join("\n")) });
   await expect(p.getByRole("button", { name: "OANDA_GOLD-60" })).toBeVisible(); await expect(p.getByText(/3,000 bars/)).toBeVisible();
   await stage(p, "Deploy"); await expect(p.getByText("A CSV file has no live prices")).toBeVisible(); await expect(p.getByRole("button", { name: "Start paper trading" })).toBeDisabled();
   await expect(p.getByText("Saved", { exact: true })).toBeVisible(); await p.goto("/");
@@ -158,4 +158,37 @@ test("closed to other hosts and other websites", async ({ request }) => {
   expect((await request.get("/api/engine/status", { headers: { host: "evil.example" } })).status()).toBe(403);
   expect((await request.post("/api/engine/deployments/stop-all", { headers: { origin: "https://evil.example" } })).status()).toBe(403);
   expect((await request.get("http://127.0.0.1:4200/strategies")).status()).toBe(401);
+});
+
+test("draw trades on the chart, drag them, learn rules, and keep several photos", async ({ page: p }) => {
+  await create(p, "Trend pullback"); const before = await total(p);
+  // Several photos at once, one of them huge and one not a photo.
+  const png = await p.evaluate(() => { const c = document.createElement("canvas"); c.width = 3000; c.height = 2000; const g = c.getContext("2d")!; g.fillStyle = "#135"; g.fillRect(0, 0, 3000, 2000); return c.toDataURL("image/png").split(",")[1]; }), img = (name: string) => ({ name, mimeType: "image/png", buffer: Buffer.from(png, "base64") });
+  await p.getByLabel("Chart photos", { exact: true }).setInputFiles([img("one.png"), img("two.png"), img("three.png")]); await expect(p.getByRole("button", { name: /^Open / })).toHaveCount(3);
+  await p.getByLabel("Chart photos", { exact: true }).setInputFiles([{ name: "bad.png", mimeType: "image/png", buffer: Buffer.from("nope") }]); await expect(p.getByText("bad.png can't be opened")).toBeVisible();
+  await p.getByRole("button", { name: "Remove two.png" }).click(); await p.getByRole("button", { name: "Open one.png" }).click(); await expect(p.getByRole("dialog").getByRole("img")).toBeVisible(); await p.keyboard.press("Escape");
+  await expect(p.getByText("Photos are kept here for reference")).toBeVisible();
+
+  await p.getByRole("button", { name: "Draw trades" }).click(); const chart = p.getByTestId("draw-chart"); await expect(chart.locator("canvas").first()).toBeVisible(); await p.waitForTimeout(500);
+  const b = (await chart.boundingBox())!, spots: [string, number][] = [["Long", 0.15], ["Short", 0.3], ["Long", 0.45], ["Short", 0.6]];
+  for (const [side, x] of spots) { await p.getByRole("button", { name: side, exact: true }).click(); await p.mouse.click(b.x + b.width * x, b.y + b.height * 0.5); await expect(p.getByText("Drag the dots")).toBeVisible(); }
+  await expect(p.getByRole("heading", { name: /^4 drawn/ })).toBeVisible();
+  // Drag the stop of the selected trade; the number has to follow and the chart must not pan.
+  const strip = p.getByLabel("Note").locator(".."), stop = () => strip.locator("b").nth(1).innerText(), s0 = await stop();
+  const spot = await p.evaluate(() => (window as unknown as { __draw?: () => { x: number; y: number } | null }).__draw?.() ?? null); expect(spot).not.toBeNull();
+  await p.mouse.move(b.x + spot!.x, b.y + spot!.y); await p.mouse.down(); await p.mouse.move(b.x + spot!.x, b.y + spot!.y - 40, { steps: 6 }); await p.mouse.up(); await expect.poll(stop).not.toBe(s0);
+  // A new trade can go on top of an existing box.
+  await p.getByRole("button", { name: "Long", exact: true }).click(); await p.mouse.click(b.x + b.width * 0.62, b.y + b.height * 0.5); await expect(p.getByRole("heading", { name: /^5 drawn/ })).toBeVisible();
+  await p.getByLabel("Note").fill("rejection at the high"); await expect(p.getByText("Saved", { exact: true })).toBeVisible();
+  // Add twelve marked at a 9/21 EMA cross, the way a trader who trades that setup would.
+  const path = `/api/engine/strategies/${new URL(p.url()).searchParams.get("id")}`, saved = await (await p.request.get(path)).json(); expect(saved.drawings).toHaveLength(5); expect(saved.drawings.at(-2).note + saved.drawings.at(-1).note).toBe("rejection at the high");
+  const m = saved.drawings[0], now = Date.now(), raw = await (await p.request.get(`/api/engine/bars?source=${m.source}&symbol=${m.symbol}&tf=${m.tf}&from=${now - 90 * 864e5}&to=${now}`)).body(), f = new Float64Array(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.length)), n = f.length / 6, marks: object[] = [];
+  for (let i = 1, x = f[4 * n], y = x; i < n && marks.length < 12; i++) { const c = f[4 * n + i], x1 = x + (c - x) * 0.2, y1 = y + (c - y) / 11; if (i > 300 && (x > y) !== (x1 > y1)) marks.push({ ...m, id: `ema-cross-${i}`, side: x1 > y1 ? "long" : "short", t: f[i], entry: c, stop: x1 > y1 ? c * 0.997 : c * 1.003, target: null, note: "" }); x = x1; y = y1; }
+  expect(marks).toHaveLength(12); expect((await p.request.put(path, { data: { ...saved, drawings: [...saved.drawings, ...marks] }, headers: { origin: "http://localhost:3100" } })).ok()).toBe(true);
+  await p.reload(); await expect(p.getByRole("heading", { name: /^17 drawn/ })).toBeVisible({ timeout: 20_000 }); await p.getByRole("button", { name: "Learn the rules" }).click();
+  await expect(p.getByText("What your drawings have in common")).toBeVisible(); await expect(p.getByText("The 9 EMA crosses the 21 EMA")).toBeVisible();
+  await p.getByRole("button", { name: "Use these rules" }).click(); await expect(p.locator(".cm-content")).toContainText("Learned from 17 drawn trades"); await expect.poll(() => total(p)).not.toBe(before);
+  await expect(p.getByText("Saved", { exact: true })).toBeVisible(); await p.reload();
+  await expect(p.getByRole("button", { name: /Draw trades\s*17/ })).toBeVisible({ timeout: 20_000 }); await expect(p.getByRole("button", { name: /^Open / })).toHaveCount(2);
+  await p.getByRole("button", { name: "Versions" }).click(); await expect(p.getByText("Before learning from drawings")).toBeVisible();
 });
