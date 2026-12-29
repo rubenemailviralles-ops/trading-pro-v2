@@ -89,7 +89,7 @@ export function PhoneBrokers() {
 }
 
 function AndroidApp() {
-  return <div className="mt-4 rounded-md border p-4"><p className="font-medium">Trade with your phone locked</p><p className="mt-1 max-w-prose text-sm text-ink2">The Android app keeps strategies running with the screen off, and also connects Bybit, Binance and Alpaca, which don&apos;t accept calls from a website. iPhones don&apos;t allow this, so there use the cTrader robot or a server.</p><a className="mt-2 inline-block text-sm text-sel hover:underline" href={APK}>Download for Android</a></div>;
+  return <div className="mt-4 rounded-md border p-4"><p className="font-medium">Trade with your phone locked</p><p className="mt-1 max-w-prose text-sm text-ink2">The Android app keeps strategies running with the screen off, and also connects Bybit, Binance and Alpaca. iPhones don&apos;t allow this, so there use the cTrader robot or a server.</p><a className="mt-2 inline-block text-sm text-sel hover:underline" href={APK}>Download for Android</a></div>;
 }
 /** What the phone still has to allow. Checked again whenever the person comes back from the settings. */
 function PhoneCheck() {

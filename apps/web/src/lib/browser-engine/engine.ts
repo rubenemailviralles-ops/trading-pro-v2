@@ -338,7 +338,7 @@ async function route(method: string, url: string, body: unknown): Promise<unknow
       } else if (native && (b.provider === "bybit" || b.provider === "binance" || b.provider === "alpaca")) {
         if (!b.keyId?.trim() || !b.secret?.trim()) throw new HttpError("Enter the API key and the secret");
         c = { id: crypto.randomUUID(), provider: b.provider, env: b.env === "live" ? "live" : "practice", label, keyId: b.keyId.trim(), secret: b.secret.trim() };
-      } else throw new HttpError("This broker refuses calls from a website. Use the Android app or your own server", 403);
+      } else throw new HttpError("This broker needs the Android app or your own server", 403);
       const broker = makeBroker(c), note = (await broker.checkKey?.())?.note ?? "", account = await broker.account();
       return { connection: await keys.add(c), account, note };
     }

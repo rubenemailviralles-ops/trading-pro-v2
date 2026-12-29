@@ -8,5 +8,5 @@ export const BROKERS: Record<KeyBroker, { name: string; what: string; practice: 
   binance: { name: "Binance futures", what: "Crypto perpetuals", practice: "Testnet", help: "Create an API key with futures trading allowed and withdrawals off. On your own server, also limit the key to the server's IP address. Testnet keys come from Binance's futures demo site.", fields: [["keyId", "API key", false], ["secret", "Secret key", true]] },
   alpaca: { name: "Alpaca", what: "US stocks and ETFs", practice: "Paper", help: "On Alpaca's dashboard, switch to the paper or live account, then generate an API key. Each account has its own pair.", fields: [["keyId", "Key ID", false], ["secret", "Secret key", true]] },
 };
-/** What a website may talk to. The rest refuse calls from web pages and need the Android app or a server. */
+/** Checked to accept calls from a web page. The rest are offered in the Android app and on a server. */
 export const WEB_BROKERS: KeyBroker[] = ["oanda"];
