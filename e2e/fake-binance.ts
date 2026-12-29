@@ -21,6 +21,8 @@ createServer((req, res) => {
   }
   if (p === "/fapi/v1/klines") { const b = market.bars(q.interval as Timeframe, Number(q.startTime), Math.min(Number(q.endTime) + 1, Date.now())).filter((x) => x.t >= Number(q.startTime)).slice(0, Number(q.limit)); return send(b.map((x) => [x.t, ...[x.o, x.h, x.l, x.c, x.v].map(String)])); }
   if (p === "/fapi/v1/exchangeInfo") return send({ symbols: [{ symbol: "BTCUSDT", filters: [{ filterType: "PRICE_FILTER", tickSize: "0.10" }, { filterType: "LOT_SIZE", stepSize: "0.001", minQty: "0.001" }, { filterType: "MIN_NOTIONAL", notional: "100" }] }] });
+  // Bybit's public candles, newest first.
+  if (p === "/v5/market/kline") { const tf = ({ "1": "1m", "5": "5m", "15": "15m", "60": "1h" } as Record<string, Timeframe>)[q.interval], m = q.symbol.startsWith("BTC") ? market : other; return send({ retCode: 0, retMsg: "OK", result: { list: tf ? m.bars(tf, Number(q.start), Math.min(Number(q.end) + 1, Date.now())).filter((x) => x.t >= Number(q.start)).slice(-Number(q.limit)).reverse().map((x) => [x.t, x.o, x.h, x.l, x.c, x.v, 0].map(String)) : [] } }); }
   // Everything below is private.
   const raw = req.url!.split("?")[1] ?? "", cut = raw.lastIndexOf("&signature=");
   if (req.headers["x-mbx-apikey"] !== KEY || createHmac("sha256", SECRET).update(raw.slice(0, cut)).digest("hex") !== raw.slice(cut + 11)) return send({ code: -2014, msg: "API-key format invalid." }, 401);

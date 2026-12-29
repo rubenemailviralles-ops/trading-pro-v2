@@ -28,13 +28,15 @@ export class OandaBroker implements Broker {
     const { account } = await this.api<{ account: { NAV: string; balance?: string; currency: string } }>("GET", "/summary");
     return { equity: Number(account.NAV), currency: account.currency, ...(account.balance && { balance: Number(account.balance) }) };
   }
-  async size(symbol: string, riskMoney: number, stopDistance: number) {
-    const i = await this.instrument(symbol);
-    // A gold trade on a rand account loses dollars, so convert the quote currency to the account's.
+  /** A gold trade on a rand account loses dollars, so the quote currency is converted to the account's. */
+  async rate(symbol: string) {
     const r = await this.api<{ homeConversions: { currency: string; accountLoss: string }[] }>("GET", `/pricing?instruments=${encodeURIComponent(symbol)}&includeHomeConversions=true`);
     const quote = symbol.split("_")[1], rate = Number(r.homeConversions.find((h) => h.currency === quote)?.accountLoss);
     if (!(rate > 0)) throw new AppError(`OANDA gave no ${quote} conversion rate, so the size can't be calculated`);
-    const q = Number(toStep(riskMoney / (stopDistance * rate), 10 ** -i.tradeUnitsPrecision, "floor"));
+    return rate;
+  }
+  async size(symbol: string, riskMoney: number, stopDistance: number) {
+    const i = await this.instrument(symbol), q = Number(toStep(riskMoney / (stopDistance * (await this.rate(symbol))), 10 ** -i.tradeUnitsPrecision, "floor"));
     return q >= Number(i.minimumTradeSize) ? q : 0;
   }
   async open(req: OpenRequest): Promise<OpenFill> {

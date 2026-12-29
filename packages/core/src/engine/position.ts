@@ -113,7 +113,8 @@ export function openPosition(ev: Evaluated, side: Side, i: number, fill: number,
 
 /** Share of the full planned size that goes in at the first entry. */
 export const firstShare = (legs: LegRule[]) => 1 / (1 + legs.reduce((a, l) => a + (l.kind === "add" ? l.part * (1 + l.atR) : 0), 0));
-function planScale(legs: LegRule[], d: number, entry: number, risk: number): Scale {
+/** How a trade that takes profit in parts or adds to itself is laid out. */
+export function planScale(legs: LegRule[], d: number, entry: number, risk: number): Scale {
   const unit = firstShare(legs);
   return {
     unit, size: unit, avg: entry, banked: 0, turn: unit * entry, hi: 0, lo: 0, fills: [],

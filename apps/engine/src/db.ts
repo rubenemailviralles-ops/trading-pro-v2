@@ -1,7 +1,7 @@
 /** SQLite through Node's built-in driver, so there is nothing native to install. */
 import { DatabaseSync } from "node:sqlite";
 import type { GuardRow } from "./live/guard";
-import type { DrawnTrade, Position, Trade, Timeframe, Costs } from "@tp/core";
+import type { DrawnTrade, Position, Sizing, Trade, Timeframe, Costs } from "@tp/core";
 
 export interface StrategyRow {
   id: string; name: string; description: string; script: string;
@@ -10,16 +10,19 @@ export interface StrategyRow {
   drawings?: DrawnTrade[];
   /** Other markets to trade with the same rules, and how many trades may be open at once. */
   basket?: { symbols: string[]; maxOpen: number } | null;
+  /** Tests the person ran and kept, newest first. */
+  tests?: StrategyTest[];
   /** Headline of the latest backtest, for the library page. */
   summary: { trades: number; totalR: number; winRate: number; profitFactor: number | null; maxDrawdownR: number; from: number; to: number; curve: number[] } | null;
   createdAt: number; updatedAt: number;
 }
+export interface StrategyTest { id: string; at: number; asked: number; trades: number; source: string; markets: string[]; tf: Timeframe; riskPct: number; costs: Costs; balance: number; end: number; fees: number; winRate: number; profitFactor: number | null; totalR: number; avgR: number; stdR: number; tradesPerWeek: number; maxDrawdownPct: number; from: number; to: number; curve: number[]; script: string }
 export interface VersionRow { id: number; at: number; note: string; script: string; symbol: string; tf: string; summary: StrategyRow["summary"] }
 /** What the backtest led us to expect, kept with the deployment so live results can be judged against it. */
 export interface Expected { trades: number; avgR: number; stdR: number; winRate: number; tradesPerWeek: number }
 export type DeploymentStatus = "running" | "paused" | "stopped";
 export type Env = "paper" | "practice" | "live";
-export interface Pending { clientId: string; at: number; pos: Position; qty: number }
+export interface Pending { clientId: string; at: number; pos: Position; qty: number; calc?: Sizing }
 /** A partial profit or add that has been sent but not confirmed. */
 export interface PendingLeg { kind: "take" | "add"; atR: number; clientId: string; at: number; before: number; qty: number }
 export interface DeploymentRow {
@@ -35,9 +38,9 @@ export interface DeploymentRow {
   riskPct: number; maxDailyLossR: number;
   expected: Expected | null;
   status: DeploymentStatus; startedAt: number; startEquity: number;
-  state: { pos: Position | null; qty: number; ref: Record<string, string> | null; pending: Pending | null; lastBar: number; equity: number; seq: number; /** Quantity that loses 1R at the first stop. Differs from qty once a trade is scaled. */ unit?: number; leg?: PendingLeg | null };
+  state: { pos: Position | null; qty: number; ref: Record<string, string> | null; pending: Pending | null; lastBar: number; equity: number; seq: number; /** Quantity that loses 1R at the first stop. Differs from qty once a trade is scaled. */ unit?: number; /** How the open trade was sized. */ calc?: Sizing | null; leg?: PendingLeg | null };
 }
-export interface LiveTrade extends Trade { deploymentId: string; qty: number; pnl: number; note?: string; tags?: string[] }
+export interface LiveTrade extends Trade { deploymentId: string; qty: number; pnl: number; calc?: Sizing; note?: string; tags?: string[] }
 export interface EventRow { id: number; at: number; kind: EventKind; title: string; body: string; deploymentId: string | null; r: number | null; read: boolean }
 export type EventKind = "opened" | "closed" | "stop" | "warning" | "error" | "info";
 

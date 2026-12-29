@@ -41,7 +41,7 @@ function useStream(enabled: boolean): boolean {
   return up;
 }
 
-const NAV = [["/", "Strategies", ListTree], ["/scan", "Scanner", Radar], ["/live", "Live", Activity], ["/news", "News", Newspaper], ["/connections", "Connections", Cable]] as const;
+const NAV = [["/", "Systems", ListTree], ["/scan", "Scanner", Radar], ["/live", "Live", Activity], ["/news", "News", Newspaper], ["/connections", "Connections", Cable]] as const;
 const isOn = (href: string, path: string) => (href === "/" ? path === "/" || path === "/s" : path.startsWith(href));
 
 function Shell({ children }: { children: ReactNode }) {

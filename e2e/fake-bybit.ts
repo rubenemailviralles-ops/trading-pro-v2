@@ -33,6 +33,7 @@ createServer(async (req, res) => {
   if (createHmac("sha256", SECRET).update(at + KEY + win + (body || url.search.slice(1))).digest("hex") !== req.headers["x-bapi-sign"]) return ok({}, 10004, "error sign!");
   switch (path) {
     case "/v5/user/query-api": return ok({ readOnly: 0, permissions: { ContractTrade: ["Order", "Position"], Wallet: [] }, deadlineDay: 90 });
+    case "/v5/account/fee-rate": return ok({ list: [{ symbol: p.symbol, takerFeeRate: "0.00055", makerFeeRate: "0.0002" }] });
     case "/v5/account/wallet-balance": return ok({ list: [{ coin: [{ coin: "USDT", equity: "50000", walletBalance: "50000" }] }] });
     case "/v5/market/instruments-info": return ok({ list: [{ symbol: "BTCUSDT", status: "Trading", priceFilter: { tickSize: "0.10" }, lotSizeFilter: { qtyStep: "0.001", minOrderQty: "0.001", maxMktOrderQty: "100", minNotionalValue: "5" } }] });
     case "/v5/position/list": return ok({ list: [{ symbol: "BTCUSDT", positionIdx: 0, side, size: String(size), avgPrice: String(entry), stopLoss, takeProfit, unrealisedPnl: "0" }] });

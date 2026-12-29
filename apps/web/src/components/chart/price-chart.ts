@@ -4,7 +4,7 @@
  */
 import type { BarSeries } from "@tp/core";
 import {
-  CandlestickSeries, ColorType, CrosshairMode, HistogramSeries, LineSeries, LineStyle, createChart, type CandlestickData, type HistogramData, type IChartApi, type ISeriesApi, type ISeriesPrimitive, type LineData, type Logical, type Time, type UTCTimestamp, type WhitespaceData,
+  CandlestickSeries, ColorType, CrosshairMode, HistogramSeries, LineSeries, LineStyle, createChart, type CandlestickData, type HistogramData, type IChartApi, type IPriceLine, type ISeriesApi, type ISeriesPrimitive, type LineData, type Logical, type Time, type UTCTimestamp, type WhitespaceData,
 } from "lightweight-charts";
 import type { PlotData } from "@/lib/backtest.worker";
 import { decimals, fmtTime } from "@/lib/format";
@@ -30,7 +30,7 @@ export class PriceChart {
   legend: { label: string; color: string; dashed: boolean; pane: string | null; values: Float64Array }[] = [];
   onHover: (idx: number | null) => void = () => {};
 
-  constructor(el: HTMLElement, private tz: string, opts: { pageScroll?: boolean } = {}) {
+  constructor(el: HTMLElement, private tz: string, private opts: { pageScroll?: boolean; /** Green and red candles with volume, as most people know them from TradingView. */ classic?: boolean } = {}) {
     this.chart = createChart(el, {
       autoSize: true,
       // On pages that scroll, a vertical swipe belongs to the page.
@@ -43,6 +43,7 @@ export class PriceChart {
       localization: { timeFormatter: (t: UTCTimestamp) => fmtTime(t * 1000, this.tz) },
     });
     this.candles = this.chart.addSeries(CandlestickSeries, { upColor: "#9fb0c4", downColor: "#4a576a", borderUpColor: "#9fb0c4", borderDownColor: "#6b7a90", wickUpColor: "#9fb0c4", wickDownColor: "#6b7a90", priceLineColor: "#8491a3", priceLineStyle: LineStyle.Dotted });
+    if (opts.classic) this.candles.applyOptions({ upColor: "#26a69a", downColor: "#ef5350", borderUpColor: "#26a69a", borderDownColor: "#ef5350", wickUpColor: "#26a69a", wickDownColor: "#ef5350", priceLineColor: "#6ba5f7" });
     this.candles.attachPrimitive(this.overlay);
     this.chart.subscribeCrosshairMove((p) => this.onHover(p.logical === undefined || !p.point ? null : Math.min(this.cursor, Math.max(this.overlay.base, Math.round(p.logical) + this.overlay.base))));
   }
@@ -74,6 +75,11 @@ export class PriceChart {
       for (let i = 0; i < n; i++) rows[i] = Number.isFinite(p.values[i]) ? { time: time(i), value: p.values[i] } : { time: time(i) };
       return { s, rows };
     });
+    if (this.opts.classic && bars.v.some((v) => v > 0)) {
+      const s = this.chart.addSeries(HistogramSeries, { priceScaleId: "volume", priceFormat: { type: "volume" }, priceLineVisible: false, lastValueVisible: false });
+      this.chart.priceScale("volume").applyOptions({ scaleMargins: { top: 0.84, bottom: 0 } });
+      this.lines.push({ s, rows: Array.from({ length: n }, (_, i) => ({ time: time(i), value: bars.v[i], color: bars.c[i] >= bars.o[i] ? "rgba(38,166,154,.32)" : "rgba(239,83,80,.32)" })) });
+    }
     this.chart.panes().forEach((p, i) => p.setStretchFactor(i === 0 ? 4 : 1));
     Object.assign(this.overlay, { bars, trades });
     this.cursor = -1; this.to = -1;
@@ -114,6 +120,20 @@ export class PriceChart {
     const len = exitIdx - entryIdx, pad = Math.max(30, len * 0.6), b = this.overlay.base;
     this.chart.timeScale().setVisibleLogicalRange({ from: entryIdx - b - pad, to: exitIdx - b + Math.max(14, pad * 0.5) });
   }
+  private marks: IPriceLine[] = [];
+  /** Entry, stop and target of one trade on the price axis. */
+  mark(t: { entry: number; initialStop: number; target: number | null } | null) {
+    for (const m of this.marks) this.candles.removePriceLine(m);
+    const add = (price: number, color: string, title: string) => this.candles.createPriceLine({ price, color, title, lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true });
+    this.marks = t ? [add(t.entry, "#6ba5f7", "Entry"), add(t.initialStop, "#ef5350", "Stop"), ...(t.target === null ? [] : [add(t.target, "#26a69a", "Target")])] : [];
+  }
+  zoom(by: number) {
+    const v = this.chart.timeScale().getVisibleLogicalRange(); if (!v) return;
+    const mid = (v.from + v.to) / 2, half = Math.max(5, ((v.to - v.from) / 2) * by); this.chart.timeScale().setVisibleLogicalRange({ from: mid - half, to: mid + half });
+  }
+  /** Back to the newest bars with the price scale fitted, like a double tap on both axes. */
+  reset() { this.chart.priceScale("right").applyOptions({ autoScale: true }); this.chart.timeScale().resetTimeScale(); this.chart.timeScale().scrollToRealTime(); }
+  pageScroll(on: boolean) { this.chart.applyOptions({ handleScroll: { vertTouchDrag: !on } }); }
   attach(p: ISeriesPrimitive<Time>) { this.candles.attachPrimitive(p); }
   xOf(i: number): number { return this.chart.timeScale().logicalToCoordinate((i - this.overlay.base) as Logical) ?? -9999; }
   yOf(price: number): number { return this.candles.priceToCoordinate(price) ?? -9999; }

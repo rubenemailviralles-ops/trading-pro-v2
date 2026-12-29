@@ -22,7 +22,22 @@ const tfOf = (n?: string, u?: string) => (n && u ? ` on ${n}${u[0].toLowerCase()
 const MA = "(ema|sma|wma|exponential moving average|simple moving average|moving average|ma)";
 const maFn = (s: string) => (/^(ema|exp)/i.test(s) ? "ema" : /^wma/i.test(s) ? "wma" : "sma");
 
-export function translate(input: string): Translation {
+/**
+ * Rewrites everyday shortcuts into the full wording the reader below understands. Each one has a single sensible
+ * meaning: "if X buy" is "buy when X", "sell when it crosses below" is the opposite of the buy just described, and
+ * a bare "crosses" means up for a buy and down for a sell.
+ */
+function plainer(text: string): string {
+  let s = text.replace(/[’]/g, "'").replace(/\s+/g, " ").trim();
+  s = s.replace(/(^|[,.;]\s*|\band\s+|\bthen\s+)(?:if|when|once)\s+([^,.;]+?),?\s+(?:then\s+)?(?:i\s+|we\s+)?(buy|sell|go long|go short|long|short)(?=\s*(?:[,.;]|$))/gi, "$1$3 when $2");
+  s = s.replace(/(?:[,.;]\s*)?(?:\band\s+|\bthen\s+)?\b(?:buy|sell|sells|go long|go short|long|short|shorts|longs)\s+(?:when|if|once|on)\s+(?:it|they|price|the\s+(?:lines?|cross|emas?|averages?))\s+(?:cross(?:es)?|goes|go|turns?|flips?)\s+(?:back\s+)?(?:below|under|down|above|over|up|the other way)(?=\s*(?:[,.;]|$|\band\b))/gi, ". Vice versa. ");
+  s = s.replace(/\b(?:and\s+)?(?:buy|sell|go long|go short|long|short)\s+(?:on\s+|to\s+)?(?:the\s+)?(?:downside|upside|other side)\b/gi, ". Vice versa. ").replace(/\b(cross(?:es)?)\s+([^,.;]{3,30}?)\s+to\s+the\s+(up|down)side\b/gi, (_m, c: string, x: string, d: string) => `${c} ${/up/i.test(d) ? "above" : "below"} ${x}`);
+  let side = "";
+  return s.replace(/\b(buys?|longs?|sells?|shorts?)\b|\b(cross(?:es)?)\s+(?!above|below|over\b|under\b|back|up|down|of\b|through|when|and\b)(?=(?:the\s+|its\s+|an?\s+)?(?:\d|ema|sma|wma|ma\b|moving|vwap|signal|zero|price|yesterday|previous))/gi, (m, w: string | undefined, c: string | undefined) => { if (w) { side = /^(b|l)/i.test(w) ? "above" : "below"; return m; } return side ? `${c} ${side} ` : m; });
+}
+
+export function translate(typed: string): Translation {
+  const input = plainer(typed);
   const assumptions: string[] = [], unread: string[] = [], rules: string[] = [], filters: string[] = [];
   const lets = new Map<string, string>();
   const use = (name: string, def: string) => { lets.set(name, def); return name; };
@@ -81,6 +96,8 @@ export function translate(input: string): Translation {
     const a = Number(m[1]), b = Number(m[2]);
     target ||= `${Math.round((Math.max(a, b) / Math.min(a, b)) * 100) / 100}R`;
   });
+  // The same ratio with the name in front: "rr 1:3", "risk reward of 1 to 2".
+  take(/(?:rr|r:r|r\/r|risk[\s:/-]*(?:to[\s-]*)?reward)(?:\s+ratio)?\s*(?:of|is|at|=|:)?\s*(\d+(?:\.\d+)?)\s*(?::|to)\s*(\d+(?:\.\d+)?)/i, (m) => { const a = Number(m[1]), b = Number(m[2]); target ||= `${Math.round((Math.max(a, b) / Math.min(a, b)) * 100) / 100}R`; });
   take(/(?:exit|close|get out)(?:\s+(?:the\s+)?(?:trade|position))?\s+after\s+(\d+)\s+(?:bars|candles)/i, (m) => rules.push(`exit after ${m[1]} bars`));
   take(/(?:(?:max(?:imum)?(?:\s+of)?|at most|no more than|up to|only)\s+)?(\d+|one|two|three|four|five)\s+trades?\s+(?:per|a|each)\s+day/i, (m) => {
     filters.push(`max ${{ one: 1, two: 2, three: 3, four: 4, five: 5 }[m[1].toLowerCase()] ?? m[1]} trades per day`);
@@ -157,7 +174,7 @@ export function translate(input: string): Translation {
     assumptions.push("Oversold and overbought mean RSI below 30 and above 70");
     mark(m.index, rel(rsi(), false, /bought/i.test(m[1]), /bought/i.test(m[1]) ? "70" : "30", /bought/i.test(m[1]) ? "30" : "70"));
   });
-  take(new RegExp(String.raw`(?:the\s+)?macd(?:\s+line)?\s+(?:has\s+an?\s+)?(?:${REL}(?:signal(?:\s+line)?|zero|0)|(bullish|bearish)\s+cross(?:over)?)`, "gi"), (m) => {
+  take(new RegExp(String.raw`(?:the\s+)?macd(?:\s+line)?\s+(?:(?:has|is|makes|gives)\s+(?:an?\s+)?)?(?:${REL}(?:signal(?:\s+line)?|zero|0)|(bullish|bearish)\s+cross(?:over)?)`, "gi"), (m) => {
     const zero = /zero|0$/i.test(m[0]);
     use("macd_line", "macd(close, 12, 26)");
     const r = zero ? "0" : use("macd_sig", "macd_signal(close, 12, 26, 9)");
@@ -194,6 +211,11 @@ export function translate(input: string): Translation {
     mark(m.index, { text: c, mirror: c });
   });
 
+  take(/(?:an?\s+|the\s+)?(bullish|bearish)?\s*engulfing(?:\s+(?:candles?|bars?|patterns?))?/gi, (m) => {
+    const up = "close > open and close[1] < open[1] and close > open[1] and open <= close[1]", down = "close < open and close[1] > open[1] and close < open[1] and open >= close[1]", bear = /bear/i.test(m[1] ?? "");
+    mark(m.index, bear ? { text: down, mirror: up } : { text: up, mirror: down });
+  });
+
   // --- Which side does each condition belong to? Read the words in front of it. ---
   const both = /\b(vice versa|opposite|mirror(?:ed)?|reverse for|both (?:ways|directions|sides)|longs? and shorts?|buy and sell|long or short)\b/i.test(input) || (isRange && !/\blong only\b|\bonly long/i.test(input));
   const exits: { side: SideKey; c: Cond }[] = [], sides = { long: [] as Cond[], short: [] as Cond[], both: [] as Cond[] };
@@ -208,6 +230,8 @@ export function translate(input: string): Translation {
     else if (/sell|short/.test(w)) sides.short.push(x.c);
     else sides.both.push(x.c);
   }
+  // "Buy when X" can never also need the exact opposite of X. When it does, the second one was meant for the other side.
+  for (const [a, b] of [[sides.long, sides.short], [sides.short, sides.long]]) for (const c of [...a]) if (a.indexOf(c) > 0 && a.slice(0, a.indexOf(c)).some((x) => x.mirror === c.text)) { a.splice(a.indexOf(c), 1); b.push(c); }
   if (both) {
     if (!sides.short.length) sides.short = sides.long.map((c) => ({ text: c.mirror, mirror: c.text }));
     else if (!sides.long.length) sides.long = sides.short.map((c) => ({ text: c.mirror, mirror: c.text }));
@@ -231,8 +255,13 @@ export function translate(input: string): Translation {
   // Whatever is left and carries meaning was not understood.
   for (const part of text.split(/[\u0001,.;]|\band\b|\bthen\b/i)) {
     const rest = part.replace(/\b(i|want|to|a|an|the|when|if|is|it|on|at|in|with|my|for|of|go|buy|sell|long|short|longs|shorts|enter|entry|exit|close|only|trade|trades|strategy|use|using|and|or|opposite|vice|versa|mirror|both|ways|directions|price|chart|take|per|while|that|as|we|should|be|\d+|m|min|minute|h|hour|btc|bitcoin|eth|gold|eurusd|xauusd|btcusdt|nasdaq|nas100)\b/gi, "").replace(/[^a-z ]/gi, "").trim();
-    if (rest.split(/\s+/).filter((w) => w.length > 2).length >= 2) unread.push(part.trim().replace(/\s+/g, " "));
+    // One word is enough when it is a trading idea this reader doesn't know.
+    const known = /\b(support|resistance|fib\w*|order\s?blocks?|fvg|fair value|liquidity|trend\s?lines?|divergence|hammer|doji|pin\s?bars?|wicks?|supply|demand|ichimoku|pivots?|patterns?|triangle|flag|wedge|shoulders|double (?:top|bottom)|retest|pullback|stoch\w*|momentum)\b/i.test(part);
+    if (known || rest.split(/\s+/).filter((w) => w.length > 2).length >= 2) unread.push(part.trim().replace(/\s+/g, " "));
   }
+
+  // A side that was asked for but came out empty is never passed over in silence.
+  if (!exits.length && !unread.length) for (const [k, re] of [["short", /\b(?:sell|short)\b(?!\s+(?:half|a third|\d))/i], ["long", /\b(?:buy|long)\b/i]] as const) if (!sides[k].length && re.test(input) && !/\b(?:long|buys?|short|sells?) only|only (?:long|buy|short|sell)\b/i.test(input)) { const part = input.split(/[,.;]|\band\b/i).find((x) => re.test(x))?.trim(); if (part) unread.push(part); }
 
   const name = title(sides.long.length ? sides.long : sides.short, lets, isRange);
   const uniq = (c: Cond[]) => [...new Set(c.map((x) => x.text))].join("\n  and ");
@@ -273,6 +302,7 @@ function locate(src: string, cond: string): number {
   if (/band_/.test(cond)) keys.push(/top/.test(cond) ? "upper" : "lower");
   if (/supertrend/.test(cond)) keys.push("supertrend");
   if (/volume/.test(cond)) keys.push("volume");
+  if (/open\[1\]/.test(cond)) keys.push(/^close > open/.test(cond) ? "bullish" : "bearish", "engulf");
   if (/prev_day_high|recent_high|range_top/.test(cond)) keys.push("high", "range", "orb");
   if (/prev_day_low|recent_low/.test(cond)) keys.push("low");
   const all = (k: string) => [...src.matchAll(new RegExp(`\\b${k}`, "g"))].map((m) => m.index);
@@ -283,7 +313,9 @@ function locate(src: string, cond: string): number {
       // The same indicator used twice ("rsi below 30 ... rsi above 70"): match on its threshold.
       const n = nums.at(-1);
       const best = hits.find((h) => n && new RegExp(`^[^.;]{0,40}\\b${n}\\b`).test(src.slice(h)));
-      return best ?? hits[0];
+      // No number to go by ("macd crosses above ... macd crosses below"): match on the direction.
+      const way = /above|>/.test(cond) ? /above|over|\bup|green|bull|long/ : /below|under|\bdown|red\b|bear|short/;
+      return best ?? hits.find((h) => way.test(/^[^.;,]{0,45}/.exec(src.slice(h))![0])) ?? hits[0];
     }
   }
   const up = /above|>/.test(cond) ? "(above|over|>|cross)" : "(below|under|<)";

@@ -19,7 +19,7 @@ describe("partial profits", () => {
   test("stop and take in one bar: the profit is not counted", () => { const t = run("take 50% at 1R", [[101, 102.5, 99.5, 102]]); expect(t.r).toBeCloseTo(-1); expect(t).toMatchObject({ reason: "stop", ambiguous: true, fills: [] }); });
   test("takes that add up to 100% end the trade, and one bar can fill several", () => { const t = run("take 30% at 1R\ntake 70% at 2R", [[101, 104, 100.5, 103]]); expect(t.reason).toBe("target"); expect(t.r).toBeCloseTo(0.3 + 1.4); });
   test("a gap past the level fills at the open", () => { const t = run("take 50% at 1R", [[101, 101.5, 100.5, 101], [103, 103, 99, 99]]); expect(t.fills).toMatchObject([{ price: 103 }]); expect(t.r).toBeCloseTo(0.5); });
-  test("commission counts every fill once", () => { const t = run("target 3R\ntake 50% at 1R", [[101, 102.5, 100.5, 102], [102, 104.5, 102, 104]], { ...free, costs: { commissionBps: 10, slippageBps: 0 } }); expect(t.feesR).toBeCloseTo((101 + 0.5 * 102 + 0.5 * 104) * 0.001); });
+  test("commission counts every fill once", () => { const t = run("target 3R\ntake 50% at 1R", [[101, 102.5, 100.5, 102], [102, 104.5, 102, 104]], { ...free, costs: { commissionBps: 10, slippageBps: 0 } }); expect(t.feesR).toBeCloseTo((101 + 0.5 * 102 + 0.5 * 104) * 0.001 / (1 + (101 + 100) * 0.001), 6); });
 });
 describe("adding to a trade", () => {
   test("every add filled and then stopped still loses 1R", () => {

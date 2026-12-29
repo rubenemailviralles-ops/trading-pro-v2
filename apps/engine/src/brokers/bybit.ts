@@ -77,6 +77,10 @@ export class BybitBroker implements Broker {
     // Other coins on the account are left out: their value moves by itself, and risk is worked out in USDT.
     return { equity: Number(u?.equity ?? 0), balance: Number(u?.walletBalance ?? 0), currency: "USDT" };
   }
+  /** Bybit's own rate for this account. Demo accounts don't offer it. */
+  async fee(symbol: string) {
+    try { const r = Number((await this.call<{ list: { takerFeeRate: string }[] }>("GET", "/v5/account/fee-rate", { category: "linear", symbol })).list[0]?.takerFeeRate); return r >= 0 && r < 0.01 ? r * 10_000 : null; } catch { return null; }
+  }
   async size(symbol: string, riskMoney: number, stopDistance: number, price: number) {
     const r = await this.rule(symbol), q = Number(toStep(Math.min(riskMoney / stopDistance, r.maxQty), r.step, "floor"));
     return q >= r.minQty && q * price >= r.minNotional ? q : 0;

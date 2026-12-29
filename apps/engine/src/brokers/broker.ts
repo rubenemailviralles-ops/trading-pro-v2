@@ -19,6 +19,10 @@ export interface OpenTrade { id: string; symbol: string; side: Side; units: numb
 export interface Broker {
   /** Equity counts open trades; balance does not. */
   account(): Promise<{ equity: number; currency: string; balance?: number }>;
+  /** Commission per side in basis points, as this account really pays it. null when the broker doesn't say. */
+  fee?(symbol: string): Promise<number | null>;
+  /** Account currency per unit of the currency the symbol is priced in. Left out when they are the same. */
+  rate?(symbol: string): Promise<number>;
   /** Quantity that loses `riskMoney` (account currency) if price moves `stopDistance`. Rounded down to a legal size; 0 if too small. */
   size(symbol: string, riskMoney: number, stopDistance: number, price: number): Promise<number>;
   open(req: OpenRequest): Promise<OpenFill>;

@@ -25,7 +25,8 @@ describe("fills", () => {
   });
   test("costs reduce R", () => {
     const [t] = run("stop 2\ntarget 3R", [[100, 107, 99, 106]], { ...free, costs: { commissionBps: 10, slippageBps: 0 } });
-    expect(t.r).toBeCloseTo(3 - (206 * 0.001) / 2, 10);
+    // Entry 100, stop 98, target 106, 0.1% each way. What is risked is the 2 points plus commission on 100 and on 98.
+    expect(t.r).toBeCloseTo((6 - 206 * 0.001) / (2 + 198 * 0.001), 10);
   });
   test("short side mirrors the long side", () => {
     const st = strat("short when close > 100.5 and close[1] <= 100.5\nstop 2\ntarget 2R");

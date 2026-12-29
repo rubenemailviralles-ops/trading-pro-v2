@@ -50,6 +50,9 @@ export class BinanceBroker implements Broker {
     const a = await this.signed<{ totalMarginBalance: string; totalWalletBalance?: string }>("GET", "/fapi/v3/account");
     return { equity: Number(a.totalMarginBalance), currency: "USDT", ...(a.totalWalletBalance && { balance: Number(a.totalWalletBalance) }) };
   }
+  async fee(symbol: string) {
+    try { const r = Number((await this.signed<{ takerCommissionRate: string }>("GET", "/fapi/v1/commissionRate", { symbol })).takerCommissionRate); return r >= 0 && r < 0.01 ? r * 10_000 : null; } catch { return null; }
+  }
   async size(symbol: string, riskMoney: number, stopDistance: number, price: number) {
     const r = await this.rule(symbol), q = Number(toStep(riskMoney / stopDistance, r.step, "floor"));
     return q >= r.minQty && q * price >= r.minNotional ? q : 0;

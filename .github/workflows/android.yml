@@ -2,7 +2,8 @@ name: Android app
 on:
   push:
     branches: [main, android-app]
-    paths: ["apps/android/**", "e2e/android.ts", "e2e/fake-bybit.ts", ".github/workflows/android.yml"]
+    # Every release has to be installed by hand, so only a change to the app itself makes one.
+    paths: ["apps/android/**"]
   workflow_dispatch:
 permissions: { contents: read }
 concurrency: { group: "android-${{ github.ref }}" }
@@ -42,7 +43,7 @@ jobs:
         with: { name: android-screens, path: test-results/android, if-no-files-found: ignore }
   release:
     needs: test
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions: { contents: write }
     steps:

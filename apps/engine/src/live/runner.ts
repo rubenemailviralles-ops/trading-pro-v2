@@ -6,8 +6,8 @@
  * Broker: the broker holds the stop and target, and the runner asks it what happened.
  */
 import {
-  EXIT_LABEL, NEWS_TO, applyLeg, checkRange, closesAll, dueLeg, entrySignal, legWeight, makeTrade, onBarClose, openPosition, rebase, resultR, seriesFromBars, sign, tfToMs, toR, tradingAllowed,
-  type Bar, type CompiledStrategy, type Evaluated, type ExitReason, type LegPrice, type Position, type Side,
+  EXIT_LABEL, NEWS_TO, applyLeg, checkRange, closesAll, dueLeg, entrySignal, legWeight, makeTrade, onBarClose, openPosition, rebase, resultR, seriesFromBars, sign, sizeTrade, stopCost, tfToMs, toR, tradingAllowed,
+  type Bar, type CompiledStrategy, type Costs, type Evaluated, type ExitReason, type LegPrice, type Position, type Side, type Sizing,
 } from "@tp/core";
 import type { Broker, LegRequest } from "../brokers/broker";
 import type { Db, DeploymentRow, LiveTrade } from "../db";
@@ -21,7 +21,7 @@ const RECOVER_AFTER = 10_000;
 
 export interface Snapshot {
   id: string; price: number | null; priceAt: number;
-  position: null | { side: Side; entry: number; entryTime: number; stop: number; stopKind: Position["stopKind"]; initialStop: number; target: number | null; qty: number; risk: number; r: number; mfeR: number; maeR: number; pnl: number; legs?: { kind: "take" | "add"; part: number; price: number; done: boolean }[] };
+  position: null | { side: Side; entry: number; entryTime: number; stop: number; stopKind: Position["stopKind"]; initialStop: number; target: number | null; qty: number; risk: number; r: number; mfeR: number; maeR: number; pnl: number; calc?: Sizing; legs?: { kind: "take" | "add"; part: number; price: number; done: boolean }[] };
   todayR: number; tradesToday: number; equity: number;
   health: "ok" | "waiting" | "retrying"; message: string; nextBarAt: number;
 }
@@ -124,8 +124,8 @@ export class Runner {
   exposure(): Exposure {
     const { pos: p, unit, qty } = this.d.state, px = this.price;
     if (!p || px === null) return { pnl: 0, atRisk: 0 };
-    const r = resultR(p, px), money = p.risk * (unit ?? qty), adds = p.scale?.legs.some((l) => l.kind === "add" && !l.done);
-    return { pnl: r * money, atRisk: Math.max(0, r - Math.min(resultR(p, p.stop), adds ? -1 : Infinity)) * money };
+    const each = (unit ?? qty) * (this.d.state.calc?.rate ?? 1), money = p.risk * each, r = resultR(p, px), extra = (stopCost(p, this.costs()).total - p.risk) * each, adds = p.scale?.legs.some((l) => l.kind === "add" && !l.done);
+    return { pnl: r * money, atRisk: Math.max(0, r - Math.min(resultR(p, p.stop), adds ? -1 : Infinity)) * money + extra };
   }
 
   private async loadBars(now: number): Promise<void> {
@@ -248,6 +248,8 @@ export class Runner {
     return price * (1 + (entry ? 1 : -1) * sign(side) * (this.d.costs.slippageBps / 10_000));
   }
 
+  /** What this trade pays: the broker's own commission where it tells us, otherwise the costs the strategy was tested with. */
+  private costs(): Costs { return this.d.state.calc?.costs ?? this.d.costs; }
   private async enter(ev: Evaluated, i: number, side: Side, now: number): Promise<void> {
     if (this.price === null) return;
     const { group } = this.deps, guard = this.deps.guard?.() ?? null;
@@ -265,17 +267,20 @@ export class Runner {
     if (!o.ok) { this.event("warning", `${this.d.name}: signal skipped`, `${o.why}.`); return; }
     const pos = o.pos;
     if (!broker) {
-      const unit = ((this.deps.group?.equity() ?? st.equity) * this.d.riskPct) / 100 / pos.risk;
-      this.opened(pos, unit * (pos.scale?.unit ?? 1), null);
+      const calc = sizeTrade(pos, this.deps.group?.equity() ?? st.equity, this.d.riskPct, this.d.costs);
+      st.calc = calc; this.opened(pos, calc.qty * (pos.scale?.unit ?? 1), null);
       return;
     }
     const { equity } = await broker.account();
     st.equity = equity;
-    const qty = await broker.size(this.d.symbol, ((equity * this.d.riskPct) / 100) * (pos.scale?.unit ?? 1), pos.risk, quote);
+    const fee = (await broker.fee?.(this.d.symbol)) ?? null, costs = fee === null ? this.d.costs : { ...this.d.costs, commissionBps: fee }, rate = (await broker.rate?.(this.d.symbol)) ?? 1, share = pos.scale?.unit ?? 1;
+    // Sized for the price it will probably get, not the one on the screen, so slippage on the way in doesn't add risk.
+    const plan = sizeTrade(rebase(pos, this.slip(quote, side, true)), equity, this.d.riskPct, costs, { rate });
+    const qty = await broker.size(this.d.symbol, plan.money * share, plan.total, quote);
     if (!(qty > 0)) { this.event("warning", `${this.d.name}: signal skipped`, `Risking ${this.d.riskPct}% is less than the smallest size the broker accepts for this stop.`); return; }
     // Written down before the order leaves, so a crash or lost reply can be reconciled instead of repeated.
     st.seq++;
-    st.pending = { clientId: `tp-${this.d.id.slice(0, 12)}-${st.seq}`, at: now, pos, qty };
+    st.pending = { clientId: `tp-${this.d.id.slice(0, 12)}-${st.seq}`, at: now, pos, qty, calc: sizeTrade(rebase(pos, this.slip(quote, side, true)), equity, this.d.riskPct, costs, { rate, qty: qty / share }) };
     this.save();
     try {
       this.adopt(pos, await broker.open(this.pendingRequest()!));
@@ -297,14 +302,17 @@ export class Runner {
   }
   /** Rebases the planned position on the real fill. Stop and target stay where the broker has them; 1R is re-measured. */
   private adopt(pos: Position, f: { ref: Record<string, string>; price: number; qty: number }): void {
-    this.opened(rebase(pos, f.price), f.qty, f.ref);
+    const real = rebase(pos, f.price), c = this.d.state.pending?.calc;
+    // Worked out again with the price and quantity that were really filled.
+    this.d.state.calc = c ? sizeTrade(real, c.equity, c.riskPct, c.costs, { rate: c.rate, qty: f.qty / (real.scale?.unit ?? 1) }) : null;
+    this.opened(real, f.qty, f.ref);
   }
   private opened(pos: Position, qty: number, ref: Record<string, string> | null): void {
     const st = this.d.state;
     st.pos = pos; st.qty = qty; st.unit = qty / (pos.scale?.unit ?? 1); st.leg = null; st.ref = ref; st.pending = null;
     if (!this.deps.broker) st.seq++;
     this.save();
-    this.event("opened", `${this.d.name}: ${pos.side} ${this.d.symbol}`, `Entry ${fmt(pos.entry)}, stop ${fmt(pos.stop)}, ${pos.target === null ? "no target" : `target ${fmt(pos.target)}`}.`);
+    this.event("opened", `${this.d.name}: ${pos.side} ${this.d.symbol}`, `Entry ${fmt(pos.entry)}, stop ${fmt(pos.stop)}, ${pos.target === null ? "no target" : `target ${fmt(pos.target)}`}.${st.calc ? ` If the stop is hit it loses ${st.calc.loss.toFixed(2)}, costs included: ${st.calc.pct.toFixed(2)}% of the account.` : ""}`);
   }
 
   private async pushStop(): Promise<void> {
@@ -353,10 +361,10 @@ export class Runner {
   private finish(price: number, reason: ExitReason, time: number, ambiguous = false): void {
     const st = this.d.state, p = st.pos!;
     this.track(p, price);
-    const t = makeTrade(p, this.deps.db.trades(this.d.id).length + 1, Math.max(p.entryIdx, Math.floor(time / this.ms)), time, price, reason, ambiguous, this.d.costs.commissionBps);
-    const live: LiveTrade = { ...t, deploymentId: this.d.id, qty: st.qty, pnl: t.r * p.risk * (st.unit ?? st.qty) };
+    const t = makeTrade(p, this.deps.db.trades(this.d.id).length + 1, Math.max(p.entryIdx, Math.floor(time / this.ms)), time, price, reason, ambiguous, this.costs());
+    const live: LiveTrade = { ...t, deploymentId: this.d.id, qty: st.qty, pnl: t.r * stopCost(p, this.costs()).total * (st.unit ?? st.qty) * (st.calc?.rate ?? 1), ...(st.calc && { calc: st.calc }) };
     if (!this.deps.broker) st.equity += live.pnl;
-    st.pos = null; st.ref = null; st.qty = 0; st.unit = 0; st.leg = null;
+    st.pos = null; st.ref = null; st.qty = 0; st.unit = 0; st.leg = null; st.calc = null;
     this.deps.db.closeTrade(this.d, live);
     const word = t.r > 0.05 ? "won" : t.r < -0.05 ? "lost" : "flat";
     this.event("closed", `${this.d.name}: ${word} ${rText(t.r)}`, `${EXIT_LABEL[reason]} at ${fmt(price)} on ${this.d.symbol}. Best open profit was ${rText(t.mfeR)}.`, t.r);
@@ -412,7 +420,7 @@ export class Runner {
       id: this.d.id, price: px, priceAt: this.priceAt,
       position: p && {
         side: p.side, entry: p.entry, entryTime: p.entryTime, stop: p.stop, stopKind: p.stopKind, initialStop: p.initialStop, target: p.target, qty: st.qty, risk: p.risk,
-        r: px === null ? 0 : resultR(p, px), mfeR: p.scale ? p.scale.hi : Math.max(0, toR(p, p.mfePrice)), maeR: p.scale ? p.scale.lo : Math.min(0, toR(p, p.maePrice)), pnl: px === null ? 0 : resultR(p, px) * p.risk * (st.unit ?? st.qty),
+        r: px === null ? 0 : resultR(p, px), mfeR: p.scale ? p.scale.hi : Math.max(0, toR(p, p.mfePrice)), maeR: p.scale ? p.scale.lo : Math.min(0, toR(p, p.maePrice)), pnl: px === null ? 0 : resultR(p, px) * p.risk * (st.unit ?? st.qty) * (st.calc?.rate ?? 1), ...(st.calc && { calc: st.calc }),
         ...(p.scale && { legs: p.scale.legs.map(({ kind, part, price, done }) => ({ kind, part, price, done })) }),
       },
       todayR: t.r, tradesToday: t.n, equity: st.equity,

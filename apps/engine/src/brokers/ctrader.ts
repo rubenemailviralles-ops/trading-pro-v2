@@ -115,7 +115,7 @@ export class CtraderAccount implements Broker {
     return { equity: balance + open, balance, currency };
   }
   /** What one unit of the market's quote currency is worth in the account's currency. */
-  private async rate(quoteAsset: number): Promise<number> {
+  private async convert(quoteAsset: number): Promise<number> {
     const { asset } = this.money ?? (await this.info());
     if (quoteAsset === asset) return 1;
     let at = quoteAsset, rate = 1;
@@ -127,8 +127,9 @@ export class CtraderAccount implements Broker {
     if (at !== asset || !(rate > 0)) throw new AppError("cTrader gave no conversion to the account's currency, so the size can't be calculated");
     return rate;
   }
+  async rate(symbol: string) { return this.convert((await this.spec(symbol)).quote); }
   async size(symbol: string, riskMoney: number, stopDistance: number) {
-    const s = await this.spec(symbol), units = riskMoney / (stopDistance * (await this.rate(s.quote))), v = Math.min(s.max, Math.floor((units * 100) / s.step + 1e-9) * s.step);
+    const s = await this.spec(symbol), units = riskMoney / (stopDistance * (await this.convert(s.quote))), v = Math.min(s.max, Math.floor((units * 100) / s.step + 1e-9) * s.step);
     return v >= s.min ? v / 100 : 0;
   }
 

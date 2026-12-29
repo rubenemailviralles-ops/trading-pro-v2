@@ -17,6 +17,24 @@ It works straight away in the browser, and there are four ways to trade with it:
 
 > **Before you trade real money.** The Bybit, OANDA, Alpaca, Binance and cTrader connections follow each broker's published API and are tested against simulated servers, not real accounts. Run each one on a practice account first and compare every order with the broker's own screen. Nothing here is financial advice.
 
+## The quick way
+
+1. **Type your idea** in normal words: "Trade BTC on the 15m chart. Buy when the 9 EMA crosses above the 21 EMA, sell when it crosses below. Stop 1.5 ATR, target 3R, risk 1%."
+2. **See how it was understood**: the rules in plain words and a real example on a chart you can scroll, zoom and open full screen. Anything it couldn't read is listed, never skipped in silence.
+3. **Test it** on 50, 100, 200, 500, 1,000 or any number of trades up to 50,000. It goes back through real prices until it has enough, then uses other markets from the same source if you allow it. If history runs out you get fewer trades, never invented ones. Every result is saved with its strategy under **Systems**.
+4. **Run it live** on paper or on a connected broker.
+
+**All tools** opens the full version: the rule editor, replay, analysis, stress tests, drawing and strategy search.
+
+### What "risk 1%" means
+
+If the stop is hit, 1% of the account is gone with everything in it: the price distance, commission in, commission out and the slippage expected on the stop. The quantity is `account x 1% / (distance + fees + slippage)`, converted to the account's currency. Bybit and Binance real accounts use the commission rate the exchange reports for your account; elsewhere it uses the costs set for the market. Each trade in a test, and each live trade, shows the whole sum.
+
+- Brokers trade in steps, and the quantity is always rounded down, so the real loss is 1% or slightly less.
+- Price can jump past a stop. Then the loss is larger, and no position size can prevent that.
+- Results are in R, where -1R is that full 1%. A "target 3R" sits three stop distances away and pays a little under +3R after costs.
+- The cTrader robot and the MetaTrader 5 export size from the stop distance only, so there commission comes on top.
+
 ## Trade from your phone, without a server
 
 **The Android app.** Download the APK above and open it; Android asks once to allow installs from your browser. Under **Connections**, allow it to run without battery limits, allow notifications, choose a PIN and connect your broker. A strategy you start then keeps running with the screen off or the app closed, behind a permanent notification that shows the open trade. If Android closes the app or the phone restarts, it starts again by itself and picks the trade up.

@@ -25,6 +25,9 @@ test("every screen fits every device, by touch", async ({ page: p }) => {
       expect(await audit(p), `${device} ${path.replace(s, "strategy")}`).toEqual([]);
     }
   }
+  // The guided page, with a result on it.
+  await p.addInitScript(() => localStorage.setItem("tp-mode", "simple"));
+  for (const [device, [width, height]] of Object.entries(SIZES)) { await p.setViewportSize({ width, height }); await p.goto("/"); await p.waitForTimeout(800); expect(await audit(p), `${device} guided home`).toEqual([]); await p.goto(s); await expect(p.getByTestId("strategy-chart")).toBeVisible({ timeout: 30_000 }); if (device === "small phone") { await p.getByRole("button", { name: "Test it on 100 trades" }).tap(); await expect(p.getByRole("region", { name: "Test result" })).toBeVisible({ timeout: 60_000 }); } for (const part of ["Your strategy", "How I understood it", "Test it", "Run it live"]) { await p.getByRole("region", { name: part, exact: true }).scrollIntoViewIfNeeded(); expect(await audit(p), `${device} ${part}`).toEqual([]); } }
   expect(errors).toEqual([]);
 });
 

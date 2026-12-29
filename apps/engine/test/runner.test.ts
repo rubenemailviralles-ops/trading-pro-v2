@@ -101,8 +101,8 @@ describe("broker execution", () => {
   /** Signal on bar 401 (index 400), then whatever follows. */
   const mk = (after: [number, number, number, number][]) => [...flat, ...[[100, 101, 100, 101] as const, ...after].map(([o, h, l, c], i): Bar => ({ t: T0 + (400 + i) * ms, o, h, l, c, v: 1 }))];
   const src = "long when close > 100.5 and close[1] < 100.5\nstop 2\ntarget 5R\nbreakeven at 1R";
-  function rig(after: [number, number, number, number][], b = new FakeBroker(), rules = src) {
-    const s = setup(), feed = replay(mk(after), ms), d = row(rules, "1m", { env: "practice", connectionId: "c" });
+  function rig(after: [number, number, number, number][], b = new FakeBroker(), rules = src, own: typeof costs = { commissionBps: 0, slippageBps: 0 }) {
+    const s = setup(), feed = replay(mk(after), ms), d = row(rules, "1m", { env: "practice", connectionId: "c", costs: own });
     b.fill = 101.2;
     const make = () => new Runner(d, ok(rules), { db: s.db, notify: s.notify, broker: b, bars: feed.bars, now: feed.now });
     return { ...s, b, d, feed, run: make(), make, titles: () => s.db.events().map((e) => e.title).join("|") };
@@ -113,6 +113,18 @@ describe("broker execution", () => {
     const x = rig(calm); x.feed.at(399); await x.run.tick(); x.feed.at(400); await x.run.tick();
     expect(x.b.opened[0]).toMatchObject({ side: "long", qty: 250, stop: 99, target: 111 });
     expect(x.d.state.pos).toMatchObject({ entry: 101.2 }); expect(x.d.state.pos!.risk).toBeCloseTo(2.2);
+  });
+  test("1% risk is 1% with every cost in it, using the broker's own commission and currency", async () => {
+    // 5.5 bp commission from the broker instead of the 1 bp the strategy assumed, on an account in another currency.
+    const b = Object.assign(new FakeBroker(), { fee: async () => 5.5, rate: async () => 18.5, size: async (_s: string, risk: number, dist: number) => Math.floor((risk / (dist * 18.5)) * 1000) / 1000 });
+    const x = rig(calm, b, src, { commissionBps: 1, slippageBps: 1 }); b.fill = 101 * 1.0001; x.feed.at(399); await x.run.tick(); x.feed.at(400); await x.run.tick();
+    const c = x.d.state.calc!, q = x.d.state.qty, entry = 101 * 1.0001, out = 99 * 0.9999;
+    // Worked out by hand: price lost, commission in and commission out, converted to the account's currency.
+    const lost = q * (entry - out + (entry + out) * 0.00055) * 18.5;
+    expect(c).toMatchObject({ equity: 50_000, money: 500, rate: 18.5, costs: { commissionBps: 5.5, slippageBps: 1 } }); expect(c.loss).toBeCloseTo(lost, 6);
+    expect(lost).toBeLessThanOrEqual(500 + 1e-6); expect(c.pct).toBeGreaterThan(0.995); expect(c.pct).toBeLessThanOrEqual(1 + 1e-9);
+    x.b.state = { open: false, price: out, time: T0 + 402 * ms }; x.feed.at(401); await x.run.tick();
+    const t = x.db.trades(x.d.id)[0]; expect(t.r).toBeCloseTo(-1, 9); expect(t.pnl).toBeCloseTo(-lost, 6); expect(t.calc?.qty).toBeCloseTo(q, 9);
   });
   test("the broker closing the trade is recorded once with its real price", async () => {
     const x = rig(calm); x.feed.at(399); await x.run.tick(); x.feed.at(400); await x.run.tick();

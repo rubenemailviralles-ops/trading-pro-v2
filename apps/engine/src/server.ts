@@ -30,6 +30,7 @@ const strategyBody = z.object({
   name: z.string().trim().min(1).max(80), description: z.string().max(5000).default(""), script: z.string().max(20_000),
   source: z.string().max(20), symbol, tf, costs,
   basket: basket.default(null),
+  tests: z.array(z.object({ id: z.string().max(64), at: z.number(), asked: z.number(), trades: z.number(), source: z.string().max(20), markets: z.array(z.string().max(30)).max(40), tf, riskPct: z.number(), costs, balance: z.number(), end: z.number(), fees: z.number(), winRate: z.number(), profitFactor: z.number().nullable(), totalR: z.number(), avgR: z.number(), stdR: z.number(), tradesPerWeek: z.number(), maxDrawdownPct: z.number(), from: z.number(), to: z.number(), curve: z.array(z.number()).max(120), script: z.string().max(20_000) })).max(20).default([]),
   drawings: z.array(z.object({ id: z.string().max(64), side: z.enum(["long", "short"]), t: z.number(), entry: z.number().positive(), stop: z.number().positive(), target: z.number().positive().nullable(), note: z.string().max(200), source: z.string().max(20), symbol: z.string().max(30), tf: z.string().max(4) })).max(200).default([]),
   summary: z.object({ trades: z.number(), totalR: z.number(), winRate: z.number(), profitFactor: z.number().nullable(), maxDrawdownR: z.number(), from: z.number(), to: z.number(), curve: z.array(z.number()).max(120) }).nullable().default(null),
 });

@@ -2,6 +2,7 @@ import type { CompiledStrategy, Evaluated } from "../lang/compile";
 import { sessionBucket, type SessionBucket } from "../time";
 import type { BarSeries, Side } from "../types";
 import { checkRange, entrySignal, onBarClose, openPosition, resultR, sign, toR, type ExitReason, type LegFill, type LegPrice, type Position } from "./position";
+import { stopCost } from "./sizing";
 
 export interface Costs {
   /** Commission per side, in basis points of notional. */
@@ -24,7 +25,7 @@ export interface Trade {
   initialStop: number;
   target: number | null;
   risk: number;
-  /** Net result in R after commission and slippage. This is the number every statistic uses. */
+  /** Net result after commission and slippage, where -1 is the full amount risked, costs included. This is the number every statistic uses. */
   r: number;
   /** R given up to commission. */
   feesR: number;
@@ -59,13 +60,13 @@ export interface BacktestResult {
 
 /** Shared by backtest and live so a trade record means the same thing in both. */
 export function makeTrade(
-  p: Position, id: number, exitIdx: number, exitTime: number, exit: number, reason: ExitReason, ambiguous: boolean, commissionBps: number,
+  p: Position, id: number, exitIdx: number, exitTime: number, exit: number, reason: ExitReason, ambiguous: boolean, costs: Costs,
 ): Trade {
-  const c = p.scale, fees = ((c ? c.turn + c.size * exit : p.entry + exit) * commissionBps) / 10_000;
-  const feesR = fees / p.risk;
+  const c = p.scale, fees = ((c ? c.turn + c.size * exit : p.entry + exit) * costs.commissionBps) / 10_000;
+  const all = stopCost(p, costs).total, feesR = fees / all;
   return {
     id, side: p.side, entryIdx: p.entryIdx, exitIdx, entryTime: p.entryTime, exitTime, entry: p.entry, exit,
-    initialStop: p.initialStop, target: p.target, risk: p.risk, r: resultR(p, exit) - feesR, feesR,
+    initialStop: p.initialStop, target: p.target, risk: p.risk, r: (resultR(p, exit) * p.risk) / all - feesR, feesR,
     mfeR: c ? c.hi : Math.max(0, toR(p, p.mfePrice)), maeR: c ? c.lo : Math.min(0, toR(p, p.maePrice)),
     mfePrice: p.mfePrice, mfeIdx: p.mfeIdx, bars: exitIdx - p.entryIdx + 1, reason, ambiguous,
     session: sessionBucket(p.entryTime), stopPath: p.stopPath, ...(c && { fills: c.fills, unit: c.unit }),
@@ -98,18 +99,17 @@ export class Stepper {
   private day = -1;
   private today = 0;
   private slip: number;
-  private bps: number;
   private isEntryBar = false;
   private priceOf: LegPrice;
-  constructor(private st: CompiledStrategy, readonly s: BarSeries, costs: Costs) {
-    this.ev = st.evaluate(s); this.slip = costs.slippageBps / 10_000; this.bps = costs.commissionBps;
+  constructor(private st: CompiledStrategy, readonly s: BarSeries, private costs: Costs) {
+    this.ev = st.evaluate(s); this.slip = costs.slippageBps / 10_000;
     // Partials and adds are sent as market orders when price gets there, so they pay slippage.
     this.priceOf = (leg, level) => level * (1 + sign(this.pos!.side) * (leg.kind === "add" ? 1 : -1) * this.slip);
   }
   private skip(why: string) { this.skipped.set(why, (this.skipped.get(why) ?? 0) + 1); }
   private close(i: number, raw: number, reason: ExitReason, ambiguous: boolean, slips: boolean) {
     const p = this.pos!, price = slips ? raw * (1 - sign(p.side) * this.slip) : raw;
-    this.trades.push(makeTrade(p, this.trades.length + 1, i, this.s.t[i], price, reason, ambiguous, this.bps));
+    this.trades.push(makeTrade(p, this.trades.length + 1, i, this.s.t[i], price, reason, ambiguous, this.costs));
     this.pos = null;
   }
   /** Rule exits decided on the previous close fill at this open. */
