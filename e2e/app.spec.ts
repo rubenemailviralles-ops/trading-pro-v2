@@ -46,6 +46,7 @@ test("write: describe, see what was missed, undo, fix an error, version and rest
   await p.getByRole("button", { name: "Export", exact: true }).click();
   await expect(p.getByText("//@version=6")).toBeVisible();
   await p.getByRole("button", { name: "MetaTrader 5" }).click(); await expect(p.getByText("#include <Trade/Trade.mqh>")).toBeVisible();
+  await p.getByRole("button", { name: "cTrader", exact: true }).click(); await expect(p.getByText(/^TP1;h,900,/)).toBeVisible(); await expect(p.getByRole("link", { name: "Download robot" })).toHaveAttribute("href", /Trading-Pro\.algo$/); await p.getByRole("button", { name: "MetaTrader 5" }).click();
   const file = p.waitForEvent("download"); await p.getByRole("button", { name: "Download .mq5" }).click(); expect(readFileSync(await (await file).path(), "utf8")).toMatch(/void OnTick\(\)/);
   await p.keyboard.press("Escape");
   await expect(p.getByText("Saved", { exact: true })).toBeVisible();

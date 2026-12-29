@@ -8,6 +8,7 @@ export { parse } from "./lang/parser";
 export * from "./lang/compile";
 export { toPine } from "./lang/pine";
 export { toMql5 } from "./lang/mql5";
+export { toBotCode } from "./lang/bot-code";
 export * from "./engine/position";
 export * from "./engine/backtest";
 export * from "./analytics";

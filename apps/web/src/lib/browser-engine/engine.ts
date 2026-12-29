@@ -1,13 +1,21 @@
 /**
  * The engine for the browser edition. It answers the same requests as apps/engine and runs the same
- * live Runner, but stores everything in this browser and only ever trades on paper. There is
- * deliberately no broker code here and nowhere to put a key.
+ * live Runner, but stores everything in this browser. Trades are paper unless the person connects a broker
+ * here, which needs a PIN (see keys.ts), and strategies only run while the app is open on the screen.
  */
 import { PUBLISHERS, headline, parseRss, mergeHeadlines, type Headline, type HeadlineList, BINANCE_MARKETS, BINANCE_NOTE, BITSTAMP_MARKETS, BITSTAMP_NOTE, DEMO_SYMBOLS, realTrades, compile, tfToMs, translate, type Bar, type BitstampRow, type Costs, type Timeframe } from "@tp/core";
 import { groupView } from "@tp/engine/group";
 import { Guards, guardKey, guardView, type GuardInput, type GuardRow } from "@tp/engine/guard";
+import { accountTrades, closeAccountTrade } from "@tp/engine/account-trades";
+import type { Broker } from "@tp/engine/broker";
+import { CtraderHub } from "@tp/engine/ctrader";
+import { AppError } from "@tp/engine/http";
+import { OandaBroker } from "@tp/engine/oanda";
+import { oandaBars } from "@tp/engine/oanda-prices";
+import { SYMBOLS } from "@tp/engine/symbols";
 import { Runner, type Snapshot } from "@tp/engine/runner";
 import { barStore } from "../idb";
+import { PhoneKeys, type PhoneConnection } from "./keys";
 import type { DeploymentRow, EventRow, LiveTrade, StrategyRow, VersionRow } from "@tp/engine/types";
 
 class HttpError extends Error { constructor(message: string, readonly status = 400) { super(message); } }
@@ -44,6 +52,35 @@ const notify = {
     return row;
   },
 };
+
+// ---------- Brokers
+const keys = new PhoneKeys();
+const hub = new CtraderHub(
+  { app: () => { const a = keys.app(); if (!a) throw new HttpError("Enter your cTrader application's client ID and secret first"); return a; }, grant: (id) => keys.grant(id), saveGrant: (id, g) => keys.saveGrant(id, g) },
+  { demo: "wss://demo.ctraderapi.com:5036", live: "wss://live.ctraderapi.com:5036", token: "https://openapi.ctrader.com/apps/token" });
+const ctrader = (c: Extract<PhoneConnection, { provider: "ctrader" }>) => hub.account({ env: c.env, accountId: Number(c.accountId), grantId: c.grantId });
+const makeBroker = (c: PhoneConnection): Broker => (c.provider === "ctrader" ? ctrader(c) : new OandaBroker(c));
+const allowLive = () => read("allowLive", false);
+const busyOn = (id: string) => db.deployments().find((d) => d.connectionId === id && d.status !== "stopped");
+/** History from a connected broker, kept on this device in 60-day pieces once finished. */
+async function brokerBars(c: PhoneConnection, symbol: string, tf: Timeframe, from: number, to: number): Promise<Float64Array> {
+  const span = 60 * 86_400_000, starts: number[] = [], parts: Float64Array[] = [];
+  for (let t = Math.floor(from / span) * span; t < to; t += span) starts.push(t);
+  let next = 0;
+  await Promise.all(Array.from({ length: 3 }, async () => {
+    while (next < starts.length) {
+      const k = next++, start = starts[k], end = start + span, settled = end < Date.now() - 3_600_000, key = `${c.provider}|${c.accountId}|${symbol}|${tf}|${start}`;
+      const saved = settled ? await barStore.get(key).catch(() => undefined) : undefined;
+      if (saved) { parts[k] = saved; continue; }
+      const rows = c.provider === "ctrader" ? await ctrader(c).bars(symbol, tf, start, Math.min(end, Date.now() + 1)) : await oandaBars(c, symbol, tf, start, Math.min(end, Date.now() + 1)), a = new Float64Array(rows.length * 6);
+      rows.forEach((b, i) => a.set([b.t, b.o, b.h, b.l, b.c, b.v], i * 6)); parts[k] = a;
+      if (settled) void barStore.put(key, a).catch(() => {});
+    }
+  }));
+  const all: number[][] = []; for (const a of parts) for (let i = 0; i < a.length; i += 6) if (a[i] >= from && a[i] < to) all.push([a[i], a[i + 1], a[i + 2], a[i + 3], a[i + 4], a[i + 5]]);
+  const out = new Float64Array(all.length * 6); all.forEach((r, i) => { for (let k = 0; k < 6; k++) out[k * all.length + i] = r[k]; });
+  return out;
+}
 
 // ---------- Prices
 let feed: Worker | null = null, seq = 0;
@@ -113,6 +150,11 @@ function columns(source: string, symbol: string, tf: Timeframe, from: number, to
   if (source === "demo") return demo(symbol, tf, from, Math.min(to, Date.now()));
   if (source === "binance") return binance(symbol.toUpperCase(), tf, from, to);
   if (source === "bitstamp") return bitstamp(symbol.toUpperCase(), tf, from, to);
+  if (source === "oanda" || source === "ctrader") {
+    const c = keys.first(source);
+    if (!c) throw new HttpError(keys.list().some((x) => x.provider === source) ? "Enter your PIN to load prices from your broker" : `Connect ${source === "oanda" ? "OANDA" : "cTrader"} under Connections first`);
+    return brokerBars(c, symbol, tf, from, to);
+  }
   throw new HttpError("That data source needs the server version");
 }
 async function bars(source: string, symbol: string, tf: Timeframe, from: number, to: number): Promise<Bar[]> {
@@ -162,22 +204,27 @@ function guarded(): Guards {
 function lead(): void {
   if (asked) return;
   asked = true;
-  const start = () => { leader = true; guards = new Guards(db, (kind, title, body) => void notify.emit({ kind, title, body, deploymentId: null, r: null }), () => Promise.reject(new HttpError("Broker accounts need the server version")), (id) => runners.get(id)?.exposure() ?? null); for (const d of db.deployments()) if (d.status !== "stopped") launch(d); };
+  const start = () => { leader = true; guards = new Guards(db, (kind, title, body) => void notify.emit({ kind, title, body, deploymentId: null, r: null }), async (id) => makeBroker(keys.get(id)).account(), (id) => runners.get(id)?.exposure() ?? null); for (const d of db.deployments()) if (d.status !== "stopped") launch(d); };
   if (!navigator.locks) { start(); return; }
   void navigator.locks.request("trading-pro-engine", () => { start(); return new Promise<never>(() => {}); });
 }
 function launch(d: DeploymentRow): void {
+  // A broker account waits for the PIN. Its stops are at the broker meanwhile.
+  if (d.connectionId && (keys.state() !== "open" || !keys.list().some((c) => c.id === d.connectionId))) return;
+  const conn = d.connectionId ? keys.get(d.connectionId) : null;
   const c = compile(d.script);
   if (!c.ok) return;
-  const r = new Runner(d, c.strategy, { db, notify, broker: null, group: groupView(db, d), guard: () => guards?.for(d) ?? null, bars: (from, to) => bars(d.source, d.symbol, d.tf, from, to), onSnapshot: (s) => listeners.forEach((l) => l.snapshot(s)) });
+  const r = new Runner(d, c.strategy, { db, notify, broker: conn && makeBroker(conn), group: groupView(db, d), guard: () => guards?.for(d) ?? null, bars: (from, to) => (conn?.provider === "ctrader" ? ctrader(conn).live(d.symbol, d.tf, from, to) : conn?.provider === "oanda" ? oandaBars(conn, d.symbol, d.tf, from, to) : bars(d.source, d.symbol, d.tf, from, to)), onSnapshot: (s) => listeners.forEach((l) => l.snapshot(s)) });
   runners.set(d.id, r);
   const ms = tfToMs(d.tf), every = d.source === "demo" ? 1000 : 5000;
   const loop = async () => { await r.tick(); if (runners.get(d.id) !== r) return; const now = Date.now(); setTimeout(() => void loop(), Math.min(every, (Math.floor(now / ms) + 1) * ms + 400 - now)); };
   void loop();
 }
+// Coming back to the app: look at the market at once instead of when the paused timer gets round to it.
+if (typeof document !== "undefined") document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") for (const r of runners.values()) void r.tick(); });
 function runner(id: string): Runner {
   const r = runners.get(id);
-  if (!r) throw new HttpError(leader ? "That deployment isn't running" : "Paper trading is running in another tab. Use that one, or close it", 409);
+  if (!r) throw new HttpError(leader ? (keys.state() === "locked" ? "Enter your PIN first" : "That deployment isn't running") : "Paper trading is running in another tab. Use that one, or close it", 409);
   return r;
 }
 async function stop(id: string) { await runner(id).setStatus("stopped"); runners.delete(id); }
@@ -186,20 +233,83 @@ const list = () => db.deployments().map((d) => ({ deployment: d, live: runners.g
 // ---------- The same requests the server answers
 export async function handle(method: string, url: string, body?: unknown): Promise<Response> {
   try { const x = await route(method, url, body); return x instanceof Float64Array ? new Response(x as Float64Array<ArrayBuffer>) : Response.json(x); }
-  catch (e) { return Response.json({ error: (e as Error).message }, { status: e instanceof HttpError ? e.status : 400 }); }
+  catch (e) { return Response.json({ error: (e as Error).message }, { status: e instanceof HttpError || e instanceof AppError ? e.status : 400 }); }
 }
 async function route(method: string, url: string, body: unknown): Promise<unknown> {
   const [path, query] = url.split("?"), p = path.split("/").slice(1), q = new URLSearchParams(query), ok = { ok: true }, id = p[1];
   switch (`${method} ${p[0]}${p[2] ? `/${p[2]}` : ""}`) {
-    case "GET status": return { ok: true, allowLive: false, ai: false, publicUrl: "" };
+    case "GET status": return { ok: true, allowLive: allowLive(), ai: false, publicUrl: "", keys: keys.state() };
+    case "PUT live-trading": {
+      const b = body as { on: boolean; confirm?: string };
+      if (b.on && b.confirm?.trim().toUpperCase() !== "REAL MONEY") throw new HttpError("Type REAL MONEY to switch it on");
+      if (!b.on && db.deployments().some((d) => d.env === "live" && d.status !== "stopped")) throw new HttpError("Stop the strategies trading real money first", 409);
+      write("allowLive", !!b.on); return ok;
+    }
+    case "POST keys": {
+      if (id === "lock") {
+        if ([...runners.values()].some((r) => r.d.connectionId)) throw new HttpError("Strategies are trading through your broker here. Stop them before locking", 409);
+        keys.lock(); hub.reset(); return ok;
+      }
+      const fresh = keys.state() === "none";
+      await keys.unlock(String((body as { pin: string }).pin));
+      if (fresh) void navigator.storage?.persist?.();
+      if (leader) for (const d of db.deployments()) if (d.connectionId && d.status !== "stopped" && !runners.has(d.id)) launch(d);
+      return ok;
+    }
+    case "DELETE keys": {
+      if ([...runners.values()].some((r) => r.d.connectionId)) throw new HttpError("Stop the strategies trading through your broker first", 409);
+      // Without the keys nothing here can manage those trades any more, so they can't be shown as running.
+      for (const d of db.deployments()) if (d.connectionId && d.status !== "stopped") db.saveDeployment({ ...d, status: "stopped" });
+      keys.wipe(); hub.reset(); return ok;
+    }
     case "GET sources": return [
       { id: "demo", label: "Simulated markets", needsKey: false, connected: true, note: "Random prices for learning the app. Results say nothing about real markets.", symbols: Object.entries(DEMO_SYMBOLS).map(([i, s]) => ({ id: i, label: s.label })) },
       { id: "bitstamp", label: "Bitstamp, 10+ years", needsKey: false, connected: true, note: BITSTAMP_NOTE, symbols: BITSTAMP_MARKETS },
       { id: "binance", label: "Binance futures", needsKey: false, connected: true, note: BINANCE_NOTE, symbols: BINANCE_MARKETS },
+      ...(await Promise.all((["oanda", "ctrader"] as const).map(async (i) => {
+        const c = keys.first(i), theirs = c?.provider === "ctrader" ? await Promise.race([ctrader(c).symbols().catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), 6000))]) : null;
+        return { id: i, ...SYMBOLS[i], connected: !!c, locked: !c && keys.list().some((x) => x.provider === i), ...(theirs?.length && { symbols: theirs.slice(0, 40), more: theirs.slice(40) }) };
+      }))),
     ];
     case "GET bars": return history(q.get("source")!, q.get("symbol")!, q.get("tf") as Timeframe, Number(q.get("from")), Number(q.get("to")));
     case "POST translate": return translate((body as { text: string }).text);
-    case "GET connections": case "GET channels": return [];
+    case "GET channels": return [];
+    case "GET connections": return keys.list();
+    case "POST connections": {
+      const b = body as Record<string, string>, label = b.label?.trim().slice(0, 80);
+      if (!label) throw new HttpError("Give the connection a name");
+      let c: PhoneConnection;
+      if (b.provider === "oanda") {
+        if (!b.token?.trim() || !b.accountId?.trim()) throw new HttpError("Enter the account ID and the token");
+        c = { id: crypto.randomUUID(), provider: "oanda", env: b.env === "live" ? "live" : "practice", label, token: b.token.trim(), accountId: b.accountId.trim() };
+      } else if (b.provider === "ctrader") {
+        // cTrader's own list decides whether an account is a demo.
+        const a = (await hub.accounts(await hub.token(b.grantId))).find((x) => String(x.accountId) === b.accountId);
+        if (!a) throw new HttpError("That cTrader account is not part of this sign-in");
+        c = { id: crypto.randomUUID(), provider: "ctrader", env: a.env, label, accountId: b.accountId, grantId: b.grantId, login: a.login };
+      } else throw new HttpError("That broker needs a server. From this app you can connect OANDA and cTrader", 403);
+      const account = await makeBroker(c).account();
+      return { connection: await keys.add(c), account };
+    }
+    case "POST connections/test": return makeBroker(keys.get(id)).account();
+    case "DELETE connections": {
+      const used = busyOn(id);
+      if (used) throw new HttpError(`${used.name} is trading through this connection. Stop it first`, 409);
+      await keys.remove(id); if (leader) guards?.remove(`conn:${id}`); return ok;
+    }
+    case "GET account-trades": return keys.state() === "open" ? accountTrades(keys.list(), (i) => makeBroker(keys.get(i)), db.deployments) : [];
+    case "POST account-trades": { const b = body as { connectionId: string; id: string }; await closeAccountTrade(makeBroker(keys.get(b.connectionId)), b.connectionId, b.id, db.deployments()); return ok; }
+    case "GET ctrader": return { app: keys.state() === "open" && keys.app() ? { clientId: keys.app()!.clientId } : null, signIn: "" };
+    case "POST ctrader": {
+      const b = body as { clientId?: string; clientSecret?: string; refreshToken: string };
+      if (id !== "tokens") break;
+      if (b.clientId && b.clientSecret) { await keys.setApp({ clientId: b.clientId.trim(), clientSecret: b.clientSecret.trim() }); hub.reset(); }
+      // Renewing at once proves the token works and gives a known end date.
+      const grant = await hub.renew(b.refreshToken.trim()), grantId = crypto.randomUUID();
+      await keys.saveGrant(grantId, grant);
+      const accounts = await hub.accounts(grant.accessToken), known = await keys.moveTo(grantId, accounts.map((a) => String(a.accountId)));
+      return { grantId, accounts: accounts.map((a) => ({ ...a, connected: known.has(String(a.accountId)) })) };
+    }
     case "GET headlines": return headlines();
     case "GET guards": return (guards?.list() ?? db.guards().map(guardView));
     case "PUT guards": guarded().set(decodeURIComponent(id), body as GuardInput); return ok;
@@ -243,21 +353,30 @@ async function route(method: string, url: string, body: unknown): Promise<unknow
       if (id === "together") {
         const b = body as { markets: { symbol: string; costs: Costs; expected?: DeploymentRow["expected"] }[]; maxOpen: number }, group = { id: crypto.randomUUID(), maxOpen: b.maxOpen }, out: unknown[] = [];
         if (b.markets.length < 2) throw new HttpError("Pick at least two markets");
-        for (const m of b.markets) out.push(await route("POST", "/deployments", { ...(body as object), ...m, group }));
+        try { for (const m of b.markets) out.push(await route("POST", "/deployments", { ...(body as object), ...m, group })); }
+        catch (e) { for (const d of out as DeploymentRow[]) { await stop(d.id).catch(() => {}); drop(`deployment:${d.id}`); } guards?.tidy(); throw e; }
         return out;
       }
-      const x = body as { guard?: GuardInput; group?: DeploymentRow["group"]; strategyId?: string; name: string; script: string; mode: string; source: string; symbol: string; tf: Timeframe; costs: Costs; connectionId: string | null; riskPct: number; maxDailyLossR: number; startEquity: number; expected?: DeploymentRow["expected"] };
-      if (x.connectionId || x.mode !== "script") throw new HttpError("Broker trading and alerts need the server version", 403);
+      const x = body as { guard?: GuardInput; group?: DeploymentRow["group"]; strategyId?: string; name: string; script: string; mode: string; source: string; symbol: string; tf: Timeframe; costs: Costs; connectionId: string | null; confirm?: string; riskPct: number; maxDailyLossR: number; startEquity: number; expected?: DeploymentRow["expected"] };
+      if (x.mode !== "script") throw new HttpError("TradingView alerts need the server version", 403);
+      const conn = x.connectionId ? keys.get(x.connectionId) : null;
+      if (conn) {
+        if (conn.provider !== x.source) throw new HttpError("Orders and prices must come from the same place. Pick data from the broker you are trading with");
+        if (conn.env === "live" && !allowLive()) throw new HttpError("Real-money trading is switched off. Turn it on under Connections", 403);
+        if (conn.env === "live" && x.confirm?.trim() !== x.name) throw new HttpError("Type the strategy name exactly to confirm real-money trading");
+        const clash = db.deployments().find((d) => d.status !== "stopped" && d.connectionId === conn.id && d.symbol === x.symbol);
+        if (clash) throw new HttpError(`${clash.name} already trades ${x.symbol} on this account. Two strategies on one symbol would close each other's trades`, 409);
+      }
       const c = compile(x.script);
       if (!c.ok) throw new HttpError(`Line ${c.errors[0].line}: ${c.errors[0].message}`);
       const now = Date.now(), d: DeploymentRow = {
         group: x.group ?? null,
-        id: crypto.randomUUID(), strategyId: x.strategyId ?? null, name: x.name, script: x.script, mode: "script", hookToken: null, source: x.source, symbol: x.symbol, tf: x.tf, costs: x.costs, connectionId: null, env: "paper",
+        id: crypto.randomUUID(), strategyId: x.strategyId ?? null, name: x.name, script: x.script, mode: "script", hookToken: null, source: x.source, symbol: x.symbol, tf: x.tf, costs: x.costs, connectionId: conn?.id ?? null, env: conn?.env ?? "paper",
         riskPct: x.riskPct, maxDailyLossR: x.maxDailyLossR, expected: x.expected ?? null, status: "running", startedAt: now, startEquity: x.startEquity, state: { pos: null, qty: 0, ref: null, pending: null, lastBar: 0, equity: x.startEquity, seq: 0 },
       };
       if (x.guard) guarded().set(guardKey(d), x.guard);
       db.saveDeployment(d); launch(d);
-      notify.emit({ kind: "info", title: `${d.name} started`, body: `${d.symbol} ${d.tf}, simulated paper fills while this page is open.`, deploymentId: d.id, r: null });
+      notify.emit({ kind: "info", title: `${d.name} started`, body: `${d.symbol} ${d.tf}, ${d.env === "live" ? "real money" : d.env === "practice" ? "broker practice account" : "simulated paper fills"}, while the app is open on this screen.`, deploymentId: d.id, r: null });
       return d;
     }
     case "POST deployments/pause": await runner(id).setStatus("paused"); return ok;

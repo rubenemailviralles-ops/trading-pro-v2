@@ -34,6 +34,8 @@ export class FakeCtrader {
   private http(url: string, res: import("node:http").ServerResponse) {
     const u = new URL(url, "http://x"), q = Object.fromEntries(u.searchParams), send = (b: unknown) => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(b)); };
     if (u.pathname === "/health") return send({});
+    // A trade the cTrader robot opened by itself.
+    if (u.pathname === "/robot-trade") { this.positions.push({ id: ++this.n, symbolId: 1, side: 1, volume: 1_000_000, price: 1.1, stopLoss: 1.09, label: "Trading Pro" }); return send({}); }
     if (u.pathname === "/state") return send({ positions: this.positions, orders: this.orders, deals: this.deals });
     // Stands in for the person pressing "Allow access" on cTrader's own page.
     if (u.pathname === "/signin") { res.writeHead(302, { location: `${q.redirect_uri}?code=one-minute-code` }); res.end(); return; }

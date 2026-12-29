@@ -33,7 +33,7 @@ export interface Strategy {
 }
 export interface Version { id: number; at: number; note: string; script: string; symbol: string; tf: string; summary: Strategy["summary"] }
 export interface Expected { trades: number; avgR: number; stdR: number; winRate: number; tradesPerWeek: number }
-export interface Source { id: string; label: string; needsKey: boolean; note: string; connected: boolean; symbols: { id: string; label: string }[]; /** Further markets, found by typing. */ more?: { id: string; label: string }[] }
+export interface Source { id: string; label: string; needsKey: boolean; note: string; connected: boolean; /** Connected on this device, but waiting for the PIN. */ locked?: boolean; symbols: { id: string; label: string }[]; /** Further markets, found by typing. */ more?: { id: string; label: string }[] }
 export const PROVIDER = { oanda: "OANDA", alpaca: "Alpaca", binance: "Binance futures", ctrader: "cTrader" } as const;
 export interface CtraderAccount { accountId: number; env: "practice" | "live"; login: string; broker: string; connected: boolean }
 export interface Connection { id: string; provider: "oanda" | "alpaca" | "binance" | "ctrader"; env: "practice" | "live"; label: string; hint: string }
@@ -48,10 +48,11 @@ export interface Deployment {
 export interface GuardConfig { size: number; dailyPct: number; maxPct: number; drawdown: "static" | "trailing"; tz: string; stopAt: number }
 export interface GuardInput { label: string; config: GuardConfig; dayStart?: number }
 export interface GuardView { key: string; label: string; config: GuardConfig; state: { day: string; dayStart: number; high: number; equity: number; at: number; locked: "day" | "total" | null } | null; dayStop: number; dayLimit: number; totalStop: number; totalLimit: number }
+export interface AccountTrades { connectionId: string; label: string; env: "practice" | "live"; error: string | null; trades: { id: string; symbol: string; side: Side; units: number; price: number; stop: number | null; target: number | null; pnl: number; label: string; deploymentId: string | null; by: string | null }[] }
 export interface LiveTrade extends Trade { deploymentId: string; qty: number; pnl: number; reason: ExitReason; note?: string; tags?: string[] }
 export interface AppEvent { id: number; at: number; kind: "opened" | "closed" | "stop" | "warning" | "error" | "info"; title: string; body: string; deploymentId: string | null; r: number | null; read: boolean }
 export interface LiveItem { deployment: Deployment; live: Snapshot | null }
-export interface Status { ok: true; allowLive: boolean; ai: boolean; publicUrl: string }
+export interface Status { ok: true; allowLive: boolean; ai: boolean; publicUrl: string; /** Only in the app without a server: are the broker keys on this device unlocked? */ keys?: "none" | "locked" | "open" }
 
 export const api = {
   status: () => json<Status>("GET", "/status"),
@@ -72,11 +73,18 @@ export const api = {
   },
   connections: () => json<Connection[]>("GET", "/connections"),
   addConnection: (x: Record<string, string>) => json<{ connection: Connection; account: { equity: number; currency: string } }>("POST", "/connections", x),
+  unlock: (pin: string) => json("POST", "/keys", { pin }),
+  lock: () => json("POST", "/keys/lock"),
+  wipeKeys: () => json("DELETE", "/keys"),
+  setLive: (on: boolean, confirm?: string) => json("PUT", "/live-trading", { on, confirm }),
+  ctraderTokens: (x: { clientId: string; clientSecret: string; refreshToken: string }) => json<{ grantId: string; accounts: CtraderAccount[] }>("POST", "/ctrader/tokens", x),
   ctrader: () => json<{ app: { clientId: string } | null; signIn: string }>("GET", "/ctrader"),
   saveCtraderApp: (clientId: string, clientSecret: string) => json("PUT", "/ctrader", { clientId, clientSecret }),
   ctraderSignIn: (code: string, redirect: string) => json<{ grantId: string; accounts: CtraderAccount[] }>("POST", "/ctrader/sign-in", { code, redirect }),
   testConnection: (id: string) => json<{ equity: number; currency: string }>("POST", `/connections/${id}/test`),
   deleteConnection: (id: string) => json("DELETE", `/connections/${id}`),
+  accountTrades: () => json<AccountTrades[]>("GET", "/account-trades"),
+  closeAccountTrade: (connectionId: string, id: string) => json("POST", "/account-trades/close", { connectionId, id }),
   headlines: () => json<HeadlineList>("GET", "/headlines"),
   guards: () => json<GuardView[]>("GET", "/guards"),
   setGuard: (key: string, x: GuardInput) => json("PUT", `/guards/${encodeURIComponent(key)}`, x),

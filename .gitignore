@@ -12,3 +12,8 @@ test-results/
 playwright-report/
 .next-static/
 out/
+
+# C# build output
+apps/ctrader-bot/**/bin/
+apps/ctrader-bot/**/obj/
+*.algo

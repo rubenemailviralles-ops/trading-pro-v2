@@ -15,6 +15,7 @@ export default defineConfig({
   webServer: [
     { command: "npx tsx e2e/static-server.ts", url: "http://localhost:4400/trading-pro-v2/" },
     { command: "npx tsx e2e/fake-binance.ts", url: "http://127.0.0.1:4300/health", env },
+    { command: "npx tsx e2e/fake-ctrader.ts", url: "http://127.0.0.1:4310/health", env },
     { command: "npm start", url: "http://localhost:3100/login", env, timeout: 60_000 },
   ],
 });

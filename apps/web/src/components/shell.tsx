@@ -9,7 +9,8 @@ import { ApiError, api, openStream, type AppEvent, type LiveItem } from "@/lib/a
 import { ago, cn, fmtR, tone } from "@/lib/format";
 import { serverLink } from "@/lib/link";
 import { initPrefs } from "@/lib/store";
-import { Button, Popover, TipProvider } from "./ui";
+import { PinForm, useAwake } from "./phone-broker";
+import { Button, Dialog, Popover, TipProvider } from "./ui";
 
 export function Providers({ children }: { children: ReactNode }) {
   const [qc] = useState(() => new QueryClient({ defaultOptions: { queries: { refetchOnWindowFocus: false, staleTime: 10_000, retry: (n, e) => !(e instanceof ApiError && e.status >= 400 && e.status < 500) && n < 2 } } }));
@@ -49,6 +50,8 @@ function Shell({ children }: { children: ReactNode }) {
   const up = useStream(!bare), { data: items } = useQuery({ queryKey: ["deployments"], queryFn: api.deployments, enabled: !bare });
   // Inside a strategy, phones get that page's own header and stage bar instead.
   const inside = path === "/s", open = items?.some((x) => x.live?.position), real = items?.some((x) => x.deployment.env === "live" && x.deployment.status !== "stopped");
+  const { data: status } = useQuery({ queryKey: ["status"], queryFn: api.status, enabled: !bare }), mine = items?.some((x) => x.deployment.connectionId && x.deployment.status !== "stopped"), here = !!status?.keys, [asking, setAsking] = useState(false);
+  useAwake(here && !!items?.some((x) => x.deployment.status !== "stopped"));
   if (bare) return children;
   return (
     <div className="flex h-dvh flex-col">
@@ -67,6 +70,9 @@ function Shell({ children }: { children: ReactNode }) {
       </header>
       {!up && linked && <div role="alert" className="shrink-0 border-b border-down/40 bg-down/10 px-4 py-1.5 text-sm">Your server can&apos;t be reached, or you need to <Link href="/connections" className="underline">sign in again</Link>. Running strategies keep trading there either way.</div>}
       {!up && !linked && <div role="alert" className="shrink-0 border-b border-down/40 bg-down/10 px-4 py-1.5 text-sm">The engine isn&apos;t reachable. Live prices and backtest data are paused; this page reconnects by itself. If it stays like this, start the engine with <code className="font-mono text-xs">npm run dev</code>.</div>}
+      {status?.keys === "locked" && path !== "/connections" && <div role="alert" className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-live/40 bg-live/10 px-4 py-2 text-sm"><span>{mine ? "Your broker strategies are waiting. Enter your PIN so this app can manage them." : "Your broker connection is locked."}</span><Button size="sm" onClick={() => setAsking(true)}>Enter PIN</Button></div>}
+      {here && mine && status?.keys === "open" && path.startsWith("/live") && <div className="shrink-0 border-b bg-panel px-4 py-1.5 text-sm text-ink2">Trading through your broker while this app stays open on your screen.</div>}
+      <Dialog open={asking} onOpenChange={setAsking} title="Enter your PIN"><PinForm first={false} onDone={() => setAsking(false)} /></Dialog>
       <main className="min-h-0 flex-1 overflow-auto overscroll-contain">{children}</main>
       {!inside && <nav aria-label="Main" className="grid shrink-0 grid-cols-5 border-t bg-panel pb-[env(safe-area-inset-bottom)] md:hidden">
         {NAV.map(([href, label, Icon]) => { const on = isOn(href, path); return <Link key={href} href={href} aria-current={on ? "page" : undefined} className={cn("relative flex h-14 flex-col items-center justify-center gap-0.5 text-xs text-ink3 active:bg-raised", on && "font-medium text-ink")}><Icon className="size-5" strokeWidth={on ? 2.2 : 1.7} />{label}{href === "/live" && open && <i className={cn("absolute top-2 left-[calc(50%+10px)] size-2 rounded-full", real ? "bg-live" : "bg-sel")} />}</Link>; })}

@@ -1,6 +1,6 @@
-import { OANDA_URL } from "../data/feeds";
+import { OANDA_URL } from "../data/oanda-prices";
 import { AppError, request, toStep, type Fetch } from "../http";
-import type { Broker, LegFillResult, LegRequest, OpenFill, OpenRequest, Ref, TradeStatus } from "./broker";
+import type { Broker, LegFillResult, LegRequest, OpenTrade, OpenFill, OpenRequest, Ref, TradeStatus } from "./broker";
 
 interface Instrument { displayPrecision: number; tradeUnitsPrecision: number; minimumTradeSize: string }
 interface OTrade { id: string; price: string; initialUnits: string; currentUnits?: string; closingTransactionIDs?: string[]; state: string; averageClosePrice?: string; closeTime?: string }
@@ -73,6 +73,10 @@ export class OandaBroker implements Broker {
   /** An added entry is a trade of its own at OANDA, so a reference can name several. */
   private async trades(ref: Ref): Promise<OTrade[]> {
     return Promise.all(ref.id.split(",").map(async (id) => { const t = await this.trade(id); if (!t) throw new AppError(`OANDA has no trade ${id}`); return t; }));
+  }
+  async openTrades(): Promise<OpenTrade[]> {
+    const { trades } = await this.api<{ trades: { id: string; instrument: string; price: string; currentUnits: string; unrealizedPL?: string; stopLossOrder?: { price: string }; takeProfitOrder?: { price: string }; clientExtensions?: { id?: string } }[] }>("GET", "/openTrades");
+    return trades.map((t) => ({ id: t.id, symbol: t.instrument, side: Number(t.currentUnits) > 0 ? "long" : "short", units: Math.abs(Number(t.currentUnits)), price: Number(t.price), stop: t.stopLossOrder ? Number(t.stopLossOrder.price) : null, target: t.takeProfitOrder ? Number(t.takeProfitOrder.price) : null, pnl: Number(t.unrealizedPL ?? 0), label: t.clientExtensions?.id ?? "" }));
   }
   private async held(ref: Ref) { return (await this.trades(ref)).filter((t) => t.state !== "CLOSED"); }
   private units = (t: OTrade) => Math.abs(Number(t.currentUnits ?? t.initialUnits));

@@ -3,9 +3,11 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { CtraderConnect } from "@/components/ctrader";
-import { Button, Dialog, EnvBadge, Field, Input, Loading, Notice, Segmented } from "@/components/ui";
+import { PhoneBrokers } from "@/components/phone-broker";
+import { KINDS, SecretForm } from "@/components/secret-form";
+import { Button, Dialog, EnvBadge, Field, Input, Loading, Notice } from "@/components/ui";
 import { PROVIDER, api, type Connection } from "@/lib/api";
-import { cn, fmtMoney } from "@/lib/format";
+import { fmtMoney } from "@/lib/format";
 import { saveLink, serverLink, signIn, type ServerLink } from "@/lib/link";
 import { REPO, STATIC } from "@/lib/links";
 
@@ -21,7 +23,6 @@ const CHANNELS = {
   webhook: { name: "Webhook, Discord or Slack", help: "Paste a Discord or Slack webhook address and messages arrive as text. Any other https address receives JSON.", fields: [["url", "Webhook address", true]] },
   email: { name: "Email", help: "Uses your mail provider's SMTP server. Gmail and most others need an app password, not your normal one.", fields: [["to", "Send to", false], ["host", "SMTP server", false], ["port", "Port, usually 587 or 465", false], ["user", "SMTP user", false], ["pass", "SMTP password", true]] },
 } as const;
-const KINDS = [["opened", "New trade"], ["closed", "Trade closed, with result"], ["stop", "Stop moved"], ["warning", "Warnings"], ["error", "Problems"]] as const;
 
 export default function Page() {
   const [link, setLink] = useState<ServerLink | null | undefined>(STATIC ? undefined : null);
@@ -46,15 +47,16 @@ function LinkServer({ known }: { known: string }) {
     } catch (e) { setError((e as Error).message); setBusy(false); }
   };
   return (
-    <div className="mx-auto max-w-xl space-y-8 px-4 py-6 sm:px-6">
-      <section><h1 className="text-xl">{known ? "Sign in to your server" : "Link your server"}</h1><p className="mt-2 text-ink2">{known ? "Your sign-in lasts a week. Strategies kept running while you were signed out." : "Your server holds the broker keys and trades around the clock, even when this app, your phone and your computer are closed. This app becomes its remote control."}</p>
+    <div className="mx-auto max-w-xl space-y-10 px-4 py-6 sm:px-6">
+      {!known && <PhoneBrokers />}
+      <section><h2 className="text-xl">{known ? "Sign in to your server" : "Link your server"}</h2><p className="mt-2 text-ink2">{known ? "Your sign-in lasts a week. Strategies kept running while you were signed out." : "To trade with the app closed, a server holds the broker keys and trades around the clock. This app becomes its remote control."}</p>
         <form className="mt-5 space-y-3.5" onSubmit={(e) => { e.preventDefault(); void go(); }}>
           <Field label="Server address"><Input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="https://203-0-113-7.sslip.io" inputMode="url" autoCapitalize="none" autoComplete="url" spellCheck={false} /></Field>
           <Field label="App password"><Input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} /></Field>
           {error && <Notice kind="error">{error}</Notice>}
           <div className="flex gap-2"><Button type="submit" variant="primary" busy={busy} disabled={!address.trim() || !password}>{known ? "Sign in" : "Link server"}</Button>{known && <Button onClick={() => { saveLink(null); location.reload(); }}>Unlink</Button>}</div>
         </form></section>
-      {!known && <section><h2 className="text-lg">No server yet?</h2><p className="mt-2 text-ink2">Any small Linux server works, and setup is one command. It prints the address and password to enter above.</p><a className="mt-2 inline-block text-sel hover:underline" href={`${REPO}#run-it-around-the-clock`}>How to set one up</a><p className="mt-4 text-sm text-ink2">Without a server, everything else works here: writing, replay, analysis, stress tests, and paper trading while a tab stays open. Strategies are kept in this browser.</p></section>}
+      {!known && <section><h2 className="text-lg">No server yet?</h2><p className="mt-2 text-ink2">Any small Linux server works, and setup is one command. It prints the address and password to enter above.</p><a className="mt-2 inline-block text-sel hover:underline" href={`${REPO}#run-it-around-the-clock-on-your-own-server`}>How to set one up</a><p className="mt-4 text-sm text-ink2">Without a server, everything works here while the app is open. Strategies are kept in this browser.</p></section>}
     </div>
   );
 }
@@ -88,22 +90,5 @@ function Connections() {
         onSubmit={async (v, kinds) => { await api.addChannel({ type: channel, ...v, kinds }); await refresh(); return "Channel added. Send a test to check it"; }} />}
       <Dialog open={!!removing} onOpenChange={(o) => !o && setRemoving(null)} title={`Remove ${removing?.label}?`} description="The stored keys are deleted. You can add it again later."><div className="flex justify-end gap-2"><Button onClick={() => setRemoving(null)}>Keep it</Button><Button variant="danger" onClick={() => void (removing!.kind === "connection" ? api.deleteConnection(removing!.id) : api.deleteChannel(removing!.id)).then(() => { setRemoving(null); return refresh(); }).catch((e: Error) => toast.error(e.message))}>Remove</Button></div></Dialog>
     </div>
-  );
-}
-
-function SecretForm({ title, help, fields, env, kinds, label, submit, onClose, onSubmit }: { title: string; help: string; fields: [string, string, boolean][]; env?: string; kinds?: boolean; label: string; submit: string; onClose: () => void; onSubmit: (v: Record<string, string>, kinds: string[]) => Promise<string> }) {
-  const [v, setV] = useState<Record<string, string>>({ label, ...(env && { env: "practice" }) }), [on, setOn] = useState<string[]>(["opened", "closed", "error"]), [busy, setBusy] = useState(false), [error, setError] = useState(""), live = v.env === "live";
-  const ready = v.label?.trim() && fields.every(([k]) => v[k]?.trim()) && (!kinds || on.length);
-  return (
-    <Dialog open onOpenChange={(o) => !o && onClose()} title={title} description={help}>
-      <form className="space-y-3.5" autoComplete="off" onSubmit={async (e) => { e.preventDefault(); setBusy(true); setError(""); try { toast(await onSubmit(v, on)); onClose(); } catch (x) { setError((x as Error).message); setBusy(false); } }}>
-        {env && <div><Segmented label="Account type" value={v.env as "practice" | "live"} onChange={(x) => setV({ ...v, env: x })} options={[{ value: "practice", label: env }, { value: "live", label: "Real money" }]} />{live && <p className="mt-1.5 text-sm text-live">This key can trade real money.</p>}</div>}
-        <Field label="Name in this app"><Input value={v.label} maxLength={60} onChange={(e) => setV({ ...v, label: e.target.value })} /></Field>
-        {fields.map(([k, l, secret]) => <Field key={k} label={l}><Input type={secret ? "password" : "text"} autoComplete="off" data-1p-ignore spellCheck={false} value={v[k] ?? ""} onChange={(e) => setV({ ...v, [k]: e.target.value })} className={cn(secret && "font-mono")} /></Field>)}
-        {kinds && <fieldset><legend className="mb-1 text-sm text-ink2">Send me</legend>{KINDS.map(([k, l]) => <label key={k} className="flex items-center gap-2 py-0.5 text-sm"><input type="checkbox" className="accent-(--color-sel)" checked={on.includes(k)} onChange={(e) => setOn(e.target.checked ? [...on, k] : on.filter((x) => x !== k))} />{l}</label>)}</fieldset>}
-        {error && <Notice kind="error">{error}</Notice>}
-        <div className="flex justify-end gap-2 pt-1"><Button onClick={onClose}>Cancel</Button><Button type="submit" variant="primary" busy={busy} disabled={!ready}>{submit}</Button></div>
-      </form>
-    </Dialog>
   );
 }

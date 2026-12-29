@@ -9,6 +9,9 @@ export interface LegRequest { kind: "take" | "add"; side: Side; qty: number; sto
 export interface LegFillResult { ref: Ref; price: number | null; qty: number }
 export type TradeStatus = { open: true } | { open: false; price: number; time: number };
 
+/** Any trade open on the account, whoever opened it. */
+export interface OpenTrade { id: string; symbol: string; side: Side; units: number; price: number; stop: number | null; target: number | null; pnl: number; /** What the opener wrote on it, if anything. */ label: string }
+
 /**
  * One interface for every broker. The contract that matters: after `open` resolves, a protective stop
  * is resting AT THE BROKER, so the position stays protected if this machine loses power.
@@ -31,5 +34,6 @@ export interface Broker {
   /** Looks up a partial or add whose response was lost. null when it never happened. */
   recoverLeg: ((ref: Ref, req: LegRequest) => Promise<LegFillResult | null>) | null;
   close(ref: Ref): Promise<{ price: number }>;
+  openTrades?(): Promise<OpenTrade[]>;
   status(ref: Ref): Promise<TradeStatus>;
 }

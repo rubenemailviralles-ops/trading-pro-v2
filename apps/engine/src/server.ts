@@ -12,6 +12,7 @@ import type { Headlines } from "./data/headlines";
 import type { DataService } from "./data/service";
 import type { Db } from "./db";
 import { AppError } from "./http";
+import { accountTrades, closeAccountTrade } from "./live/account-trades";
 import { guardKey } from "./live/guard";
 import type { Manager } from "./live/manager";
 import { channelInput, type Notifier } from "./notify/notifier";
@@ -146,6 +147,8 @@ export function createServer(d: ServerDeps): Hono {
     return c.json({ ok: true });
   });
 
+  app.get("/account-trades", async (c) => c.json(await accountTrades(d.conns.list(), (id) => makeBroker(d.conns.get(id), d.conns.ctrader), () => d.db.deployments())));
+  app.post("/account-trades/close", async (c) => { const x = z.object({ connectionId: z.string().max(64), id: z.string().max(64) }).parse(await c.req.json()); await closeAccountTrade(makeBroker(d.conns.get(x.connectionId), d.conns.ctrader), x.connectionId, x.id, d.db.deployments()); return c.json({ ok: true }); });
   app.get("/headlines", async (c) => { if (!d.headlines) throw new AppError("Headlines are not set up", 404); return c.json(await d.headlines.get()); });
   app.get("/guards", (c) => c.json(d.manager.guards.list()));
   app.put("/guards/:key", async (c) => {

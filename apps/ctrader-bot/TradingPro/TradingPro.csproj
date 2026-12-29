@@ -1,0 +1,4 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net6.0</TargetFramework><LangVersion>10</LangVersion><AssemblyName>Trading Pro</AssemblyName><RootNamespace>TradingPro</RootNamespace><CheckEolTargetFramework>false</CheckEolTargetFramework></PropertyGroup>
+  <ItemGroup><PackageReference Include="cTrader.Automate" Version="1.0.21" /></ItemGroup>
+</Project>

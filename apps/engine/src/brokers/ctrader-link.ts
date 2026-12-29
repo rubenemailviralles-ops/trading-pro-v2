@@ -3,7 +3,6 @@
  * One connection per environment is shared by every account on it. Demo and live are separate servers, so an
  * order for a practice account has no route to a real one.
  */
-import { randomUUID } from "node:crypto";
 import { CtraderAccount } from "./ctrader";
 import { AppError, UncertainError, request, sleep, type Fetch } from "../http";
 
@@ -16,7 +15,7 @@ export type CtraderEnv = "practice" | "live";
 export interface CtraderApp { clientId: string; clientSecret: string }
 export interface CtraderGrant { accessToken: string; refreshToken: string; expiresAt: number }
 /** Where the app's own id, secret and tokens live. Kept behind an interface so this file never sees the vault. */
-export interface CtraderKeys { app(): CtraderApp; grant(id: string): CtraderGrant; saveGrant(id: string, g: CtraderGrant): void }
+export interface CtraderKeys { app(): CtraderApp; grant(id: string): CtraderGrant; saveGrant(id: string, g: CtraderGrant): void | Promise<void> }
 export interface CtraderUrls { demo: string; live: string; token: string }
 export interface Quote { bid: number; ask: number; at: number }
 
@@ -42,7 +41,7 @@ interface Waiter { /** Set for orders: the account whose events may answer this.
 class Line {
   private ws: WebSocket | null = null;
   private opening: Promise<void> | null = null;
-  private beat: NodeJS.Timeout | null = null;
+  private beat: ReturnType<typeof setInterval> | null = null;
   private waiting = new Map<string, Waiter>();
   private accounts = new Map<number, Promise<void>>();
   private fast = new Pace(40);
@@ -66,7 +65,7 @@ class Line {
       ws.onclose = () => this.lost(ws);
       ws.onmessage = (e) => this.receive(String(e.data));
       this.beat = setInterval(() => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ payloadType: T.HEARTBEAT, payload: {} })); }, 9000);
-      this.beat.unref();
+      (this.beat as { unref?: () => void }).unref?.();
       const { clientId, clientSecret } = this.keys.app();
       await this.exchange(T.APP_AUTH, { clientId, clientSecret });
     })().catch((e: unknown) => { this.ws?.close(); this.ws = null; throw e; }).finally(() => { this.opening = null; }));
@@ -102,10 +101,14 @@ class Line {
 
   /** Sends one message and waits for the reply, or for the event `until` accepts. */
   private exchange(type: number, payload: Payload, until?: (type: number, p: Payload) => boolean, ms = 15_000): Promise<Payload> {
-    const id = randomUUID(), ws = this.ws;
+    const id = globalThis.crypto.randomUUID(), ws = this.ws;
     return new Promise<Payload>((ok, no) => {
       if (ws?.readyState !== WebSocket.OPEN) { no(new UncertainError("cTrader is not connected")); return; }
-      const timer = setTimeout(() => { this.waiting.delete(id); no(new UncertainError("cTrader did not answer in time")); }, ms);
+      const timer = setTimeout(() => {
+        this.waiting.delete(id); no(new UncertainError("cTrader did not answer in time"));
+        // After a phone has slept, a dead connection can still look open. Start a new one.
+        if (this.ws === ws) { ws.close(); this.lost(ws); }
+      }, ms);
       this.waiting.set(id, {
         account: until ? Number(payload.ctidTraderAccountId) : null,
         fail: (e) => { clearTimeout(timer); no(e); },
@@ -178,15 +181,16 @@ export class CtraderHub {
     if (g.expiresAt - Date.now() > 5 * DAY) return g.accessToken;
     let r = this.renewing.get(grantId);
     if (!r) {
-      r = this.line("practice").plain(T.REFRESH, { refreshToken: g.refreshToken }).then((p) => {
-        const next = { accessToken: String(p.accessToken), refreshToken: String(p.refreshToken), expiresAt: Date.now() + Number(p.expiresIn) * 1000 };
-        this.keys.saveGrant(grantId, next);
-        return next;
-      }).finally(() => this.renewing.delete(grantId));
+      r = this.renew(g.refreshToken).then(async (next) => { await this.keys.saveGrant(grantId, next); return next; }).finally(() => this.renewing.delete(grantId));
       this.renewing.set(grantId, r);
     }
     try { return (await r).accessToken; }
     catch (e) { if (g.expiresAt > Date.now() && e instanceof UncertainError) return g.accessToken; throw e; }
+  }
+  /** Trades a refresh token for a new pair. The old pair stops working. */
+  async renew(refreshToken: string): Promise<CtraderGrant> {
+    const p = await this.line("practice").plain(T.REFRESH, { refreshToken });
+    return { accessToken: String(p.accessToken), refreshToken: String(p.refreshToken), expiresAt: Date.now() + Number(p.expiresIn) * 1000 };
   }
   /** Swaps the one-minute code from cTrader's sign-in page for tokens. */
   async exchange(code: string, redirect: string): Promise<CtraderGrant> {

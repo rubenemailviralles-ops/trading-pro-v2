@@ -4,13 +4,31 @@ Write a trading strategy in plain words, watch it trade through history bar by b
 
 **Open the app: https://rubenemailviralles-ops.github.io/trading-pro-v2/**
 
-It works straight away in the browser. To trade around the clock, link it to your own server, which holds your encrypted broker keys and keeps trading when the app is closed.
+It works straight away in the browser, and there are three ways to trade with it:
+
+| | Trades while the app is closed? | Needs |
+|---|---|---|
+| **From the app itself** (OANDA, cTrader) | No, only while it is open on your screen | A broker account |
+| **The cTrader robot** | Yes, in cTrader's own free cloud | A cTrader account |
+| **Your own server** (every broker) | Yes | A small Linux server |
 
 > **Before you trade real money.** The OANDA, Alpaca, Binance and cTrader connections follow each broker's published API and are tested against simulated servers, not real accounts. Run each one on a practice account first and compare every order with the broker's own screen. Nothing here is financial advice.
 
-## Run it around the clock
+## Trade from your phone, without a server
 
-GitHub Pages only serves the app itself. It can't run programs or keep secrets, so trading needs a small server that is always on. Any Linux server with 1 GB of memory and a public IP address works (Ubuntu or Debian is easiest). Open ports 80 and 443, then run this on it:
+**From the app.** Open **Connections**, choose a PIN and connect OANDA or cTrader. Your broker keys are encrypted on that device with a key made from the PIN, and are only readable while the app is unlocked. A strategy then trades for as long as the app is on the screen; it keeps the screen awake. Phones pause apps that are locked or in the background, so nothing new happens then. The stop of every open trade rests at the broker, and the app picks the trade up again when you come back and enter the PIN. Real money stays off until you switch it on there. Anyone who gets both the phone and the PIN can trade, so use a long PIN and keep the phone locked.
+
+For cTrader you need an application of your own from [openapi.ctrader.com](https://openapi.ctrader.com) and a refresh token from its Playground, because cTrader doesn't let a website without a server finish its normal sign-in.
+
+**With the app closed.** On the Build page choose **Export**, then **cTrader**. Download the robot, open it with the cTrader app, paste the strategy line into its settings and start it in the cloud. It has the prop firm guard, the news dates and the same rules as the app. It keeps nothing on disk, so after a restart it reads everything back from the open trade. Two differences: its guard measures total loss from the starting size only, and it stops guarding when you stop the robot. cTrader ends demo robots after seven days.
+
+Its trades appear under **Live**, **Open at your broker**, if that account is also connected in the app. Don't run one strategy in both places on the same account.
+
+Its source is in `apps/ctrader-bot`. The tests run its trading code against the backtest, restarting it every few bars. It has not yet been run inside cTrader itself, so start on a demo account.
+
+## Run it around the clock on your own server
+
+A small server that is always on works with every broker and keeps the keys off your phone. Any Linux server with 1 GB of memory and a public IP address works (Ubuntu or Debian is easiest). Open ports 80 and 443, then run this on it:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/rubenemailviralles-ops/trading-pro-v2/main/deploy/install.sh | sudo bash

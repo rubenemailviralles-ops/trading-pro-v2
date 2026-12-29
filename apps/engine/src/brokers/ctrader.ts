@@ -1,7 +1,7 @@
 /** Prices and orders for one cTrader account. */
 import { tfToMs, type Bar, type Timeframe } from "@tp/core";
 import { AppError, UncertainError, sleep } from "../http";
-import type { Broker, LegFillResult, LegRequest, OpenFill, OpenRequest, Ref, TradeStatus } from "./broker";
+import type { Broker, LegFillResult, LegRequest, OpenTrade, OpenFill, OpenRequest, Ref, TradeStatus } from "./broker";
 import { T, codeOf, type CtraderEnv, type CtraderHub, type Payload, type Quote } from "./ctrader-link";
 
 const SCALE = 100_000, WEEK = 7 * 86_400_000;
@@ -135,6 +135,10 @@ export class CtraderAccount implements Broker {
   // ---------- Trades
   private async positions(): Promise<Payload[]> { return (((await this.call(T.RECONCILE)).position ?? []) as Payload[]).filter((p) => is(p.positionStatus, 1, "POSITION_STATUS_OPEN")); }
   private async position(id: string): Promise<Payload | null> { return (await this.positions()).find((p) => String(p.positionId) === id) ?? null; }
+  async openTrades(): Promise<OpenTrade[]> {
+    const [ps, names, r] = await Promise.all([this.positions(), this.all(), this.call(T.PNL)]), pnl = new Map(((r.positionUnrealizedPnL ?? []) as Payload[]).map((x) => [String(x.positionId), Number(x.netUnrealizedPnL) / 10 ** Number(r.moneyDigits ?? 2)]));
+    return ps.map((p) => ({ id: String(p.positionId), symbol: names.find((s) => s.id === Number(p.tradeData?.symbolId))?.key ?? "?", side: is(p.tradeData?.tradeSide, 1, "BUY") ? "long" : "short", units: this.held(p), price: Number(p.price), stop: p.stopLoss ? Number(p.stopLoss) : null, target: p.takeProfit ? Number(p.takeProfit) : null, pnl: pnl.get(String(p.positionId)) ?? 0, label: String(p.tradeData?.label ?? "") }));
+  }
   /** An order is done when it is filled, refused or cancelled. Acceptance alone means nothing. */
   private async order(type: number, p: Payload, mine: (e: Payload) => boolean): Promise<Payload> {
     let part: Payload | null = null;
