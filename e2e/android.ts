@@ -76,6 +76,9 @@ async function main() {
   await until("the permanent notification", () => sh("dumpsys notification --noredact").includes("1 strategy running")); shot("4-running");
 
   log("Locking the phone, pulling the charger and forcing deep sleep");
+  // Notes when timers, the phone's pulse or a request run late, to tell them apart if a gap ever shows up.
+  await wait(3000); p.close(); p = await page();
+  await p.run(`(() => { const w = (window.__slow = []), t0 = Date.now(), note = (k, ms) => ms > 6000 && w.length < 60 && w.push(k + "@" + Math.round((Date.now() - t0) / 1000) + ":" + (ms / 1000).toFixed(1)); let a = Date.now(), b = a; setInterval(() => { note("timer", Date.now() - a); a = Date.now(); }, 1000); const pulse = window.__tpPulse; window.__tpPulse = () => { note("pulse", Date.now() - b); b = Date.now(); pulse(); }; const http = window.__tpHttp, sent = new Map(), go = TPNative.http.bind(TPNative); window.__tpHttp = (r) => { http(r); }; })()`);
   p.close(); sh("input keyevent KEYCODE_HOME"); await wait(1000); sh("input keyevent KEYCODE_SLEEP"); sh("dumpsys battery unplug"); await wait(2000);
   log(sh("dumpsys deviceidle force-idle")); const asleep = Date.now();
   check(sh("dumpsys power | grep -m1 mWakefulness=").match(/Asleep|Dozing/), "the screen is off"); check(sh("dumpsys deviceidle get deep") === "IDLE", "the phone is in deep sleep");
@@ -83,6 +86,8 @@ async function main() {
   check(o.orders[0].at > asleep, `the trade opened ${Math.round((o.orders[0].at - asleep) / 1000)} s after locking`);
   check(Math.abs(Number(o.orders[0].stopLoss) / Number(o.orders[0].avgPrice) - 0.95) < 0.01, "its stop went in with the order");
   await wait(330_000);
+  { const x = (await state()).polls.filter((v) => v > asleep); log("   slow moments, seconds after locking:", x.flatMap((v, i) => (i && v - x[i - 1] > 7000 ? [`${Math.round((x[i - 1] - asleep) / 1000)}+${((v - x[i - 1]) / 1000).toFixed(1)}`] : [])).join(" ") || "none", `(${x.length} checks)`); }
+  { const q = await page(); log("   page", await q.run("JSON.stringify({ seen: document.visibilityState, events: JSON.parse(localStorage.getItem('tp:events') ?? '[]').slice(0, 5).map((e) => e.title + ': ' + e.body), slow: window.__slow })")); q.close(); }
   const s1 = await state(), gap = gaps(s1.polls, asleep, Date.now()); check(sh("dumpsys deviceidle get deep") === "IDLE", "still in deep sleep"); check(gap < 12, `checked the price all through six minutes of sleep, longest gap ${gap.toFixed(1)} s`);
   check(s1.orders.length === 1, "one trade, not two"); p = await page(); log("   the page thinks it is", await p.run("document.visibilityState")); p.close();
   check(sh("dumpsys notification --noredact").includes("long BTCUSDT"), "the notification shows the open trade");
