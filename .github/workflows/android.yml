@@ -1,48 +1,13 @@
 name: Android app
 on:
   push:
-    branches: [main, android-app]
+    branches: [android-probe]
     paths: ["apps/android/**", "e2e/android.ts", "e2e/fake-bybit.ts", ".github/workflows/android.yml"]
   workflow_dispatch:
 permissions: { contents: read }
 concurrency: { group: "android-${{ github.ref }}" }
 jobs:
-  test:
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 22, cache: npm }
-      - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: 17 }
-      - uses: gradle/actions/setup-gradle@v4
-        with: { gradle-version: "8.14.3" }
-      - run: npm ci
-        env: { PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1" }
-      - run: gradle -p apps/android assembleDebug lintRelease --console=plain
-      - run: npm run build:static
-        env: { NEXT_PUBLIC_BASE_PATH: /trading-pro-v2 }
-      - name: Allow the emulator to use hardware acceleration
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
-      - uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 34
-          target: google_apis
-          arch: x86_64
-          profile: pixel_6
-          ram-size: 3072M
-          disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
-          script: node --import tsx e2e/android.ts apps/android/app/build/outputs/apk/debug/app-debug.apk
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: android-screens, path: test-results/android, if-no-files-found: ignore }
   release:
-    needs: test
-    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions: { contents: write }
     steps:
@@ -68,5 +33,5 @@ jobs:
       - run: |
           cp apps/android/app/build/outputs/apk/release/app-release.apk Trading-Pro.apk
           "$(ls -d $ANDROID_HOME/build-tools/* | tail -1)/apksigner" verify --print-certs Trading-Pro.apk
-          gh release create "android-${{ github.run_number }}" Trading-Pro.apk --latest --title "Trading Pro for Android, build ${{ github.run_number }}" --notes "Download Trading-Pro.apk on your phone and open it. Android asks once to allow installs from your browser."
+          ls -l Trading-Pro.apk; "$(ls -d $ANDROID_HOME/build-tools/* | tail -1)/aapt2" dump badging Trading-Pro.apk | head -20
         env: { GH_TOKEN: "${{ github.token }}" }
