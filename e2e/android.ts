@@ -55,6 +55,8 @@ async function main() {
   await p.sees("Strategies"); shot("1-home");
 
   log("The bridge");
+  // The page sets up its side of the bridge while loading; asking earlier loses the answer.
+  await until("the engine in the page", () => p.run<boolean>("!!window.__tpPulse && !!window.__tpHttp && document.readyState === 'complete'")); await wait(2000);
   const call = (url: string, method: string) => p.run<string>(`new Promise((ok) => { const was = window.__tpHttp, id = 900000 + Math.random() * 1000 | 0; window.__tpHttp = (r) => { if (r.id === id) { window.__tpHttp = was; ok(r.error ?? r.status + r.body); } else was?.(r); }; TPNative.http(id, JSON.stringify({ url: ${JSON.stringify(url)}, method: ${JSON.stringify(method)}, headers: {}, body: ${method === "GET" || method === "DELETE" ? "null" : '"x=1"'} })); })`);
   for (const m of ["GET", "POST", "PUT", "PATCH", "DELETE"]) { const r = await call("https://paper-api.alpaca.markets/echo", m); check(r.startsWith("200") && r.includes(`"${m}"`), `${m} reaches a broker`); }
   for (const u of ["https://example.com/echo", "http://api.bybit.com/echo", "https://api.bybit.com@example.com/echo", "https://api.bybit.com:8443/echo"]) check((await call(u, "GET")) === "This address isn't allowed", `${u} is refused`);
