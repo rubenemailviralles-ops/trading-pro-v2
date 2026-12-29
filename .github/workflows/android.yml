@@ -64,7 +64,7 @@ jobs:
             keytool -genkeypair -keystore "$F" -storetype PKCS12 -storepass "$PASSWORD" -alias trading-pro -keyalg RSA -keysize 3072 -validity 10950 -dname "CN=Trading Pro"
           fi
           echo "ANDROID_KEYSTORE_FILE=$F" >> "$GITHUB_ENV"; echo "ANDROID_KEYSTORE_PASSWORD=$PASSWORD" >> "$GITHUB_ENV"
-      - run: gradle -p apps/android assembleRelease -Pbuild=${{ github.run_number }} --console=plain
+      - run: gradle -p apps/android assembleRelease -PappBuild=${{ github.run_number }} --console=plain
       - run: |
           cp apps/android/app/build/outputs/apk/release/app-release.apk Trading-Pro.apk
           "$(ls -d $ANDROID_HOME/build-tools/* | tail -1)/apksigner" verify --print-certs Trading-Pro.apk

@@ -10,8 +10,8 @@ android {
         applicationId "pro.trading.app"
         minSdk 26
         targetSdk 34
-        versionCode((project.findProperty("build") ?: "1") as Integer)
-        versionName "1.0.${project.findProperty("build") ?: "0"}"
+        versionCode((project.findProperty("appBuild") ?: "1") as Integer)
+        versionName "1.0.${project.findProperty("appBuild") ?: "0"}"
         buildConfigField "String", "SITE", "\"${site}\""
         buildConfigField "String", "TEST_HOST", "\"\""
     }
