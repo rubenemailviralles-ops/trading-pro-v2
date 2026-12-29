@@ -72,7 +72,10 @@ export const api = {
   async bars(source: string, symbol: string, tf: Timeframe, from: number, to: number, signal?: AbortSignal): Promise<BarSeries> {
     const a = new Float64Array(await (await raw("GET", `/bars?${new URLSearchParams({ source, symbol, tf, from: String(from), to: String(to) })}`, undefined, signal)).arrayBuffer());
     const n = a.length / 6, col = (k: number) => a.slice(k * n, (k + 1) * n);
-    return { symbol, tf, length: n, t: col(0), o: col(1), h: col(2), l: col(3), c: col(4), v: col(5) };
+    const t = col(0);
+    // Repeated or shuffled bars would quietly give wrong results, so they stop here.
+    for (let i = 1; i < n; i++) if (!(t[i] > t[i - 1])) throw new ApiError(`The prices for ${symbol} arrived out of order. Try again, or use another source`, 502);
+    return { symbol, tf, length: n, t, o: col(1), h: col(2), l: col(3), c: col(4), v: col(5) };
   },
   connections: () => json<Connection[]>("GET", "/connections"),
   addConnection: (x: Record<string, string>) => json<{ connection: Connection; account: { equity: number; currency: string }; note?: string }>("POST", "/connections", x),

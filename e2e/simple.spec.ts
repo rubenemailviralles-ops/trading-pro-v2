@@ -2,6 +2,8 @@ import { expect, test } from "@playwright/test";
 
 test.beforeEach(({ page }) => page.addInitScript(() => localStorage.setItem("tp-mode", "simple")));
 const IDEA = "Trade BTC on the 15m chart. Buy when the 9 EMA crosses above the 21 EMA, sell when it crosses below. Stop 1.5 ATR, target 2R, risk 1%. Only when the moon is full.";
+/** Counts green and red candle pixels, because a chart can have every label right and still draw nothing. */
+const candles = (p: import("@playwright/test").Page) => p.getByTestId("strategy-chart").first().evaluate((el) => { let n = 0; for (const c of el.querySelectorAll("canvas")) { if (c.width < 100 || c.height < 100) continue; const d = c.getContext("2d")!.getImageData(0, 0, c.width, c.height).data; for (let i = 0; i < d.length; i += 4) if ((d[i] === 38 && d[i + 1] === 166 && d[i + 2] === 154) || (d[i] === 239 && d[i + 1] === 83 && d[i + 2] === 80)) n++; } return n; });
 const num = (s: string) => Number(s.replace(/[^\d.\u2212-]/g, "").replace("\u2212", "-"));
 
 test("simple: type an idea, see it on a chart, test it on N trades, find it under Systems, run it", async ({ page: p }) => {
@@ -12,6 +14,7 @@ test("simple: type an idea, see it on a chart, test it on N trades, find it unde
   const said = p.getByRole("region", { name: "How I understood it" }); await expect(said.getByText("when the 9 EMA crosses above the 21 EMA")).toBeVisible({ timeout: 20_000 }); await expect(said.getByText("when the 9 EMA crosses below the 21 EMA")).toBeVisible(); await expect(said.getByText(/moon is full/)).toBeVisible(); await expect(said.getByText("1.5 times ATR(14) away")).toBeVisible();
   // The chart shows a real example and its controls work.
   const chart = said.getByTestId("strategy-chart"); await expect(chart.getByText(/^Example \d+ of \d+$/)).toBeVisible({ timeout: 60_000 }); await expect(chart.getByText("BTCUSDT")).toBeVisible();
+  await expect.poll(() => candles(p)).toBeGreaterThan(300);
   const at = await chart.getByText(/^Example/).innerText(); await chart.getByRole("button", { name: "Earlier example" }).click(); await expect(chart.getByText(/^Example/)).not.toHaveText(at);
   await chart.getByRole("button", { name: "Full screen" }).click(); await expect(p.getByRole("button", { name: "Leave full screen" })).toBeVisible(); await p.screenshot({ path: "test-results/simple-full.png" }); await p.getByRole("button", { name: "Leave full screen" }).click();
   await said.scrollIntoViewIfNeeded(); await p.waitForTimeout(500); await p.screenshot({ path: "test-results/simple-1.png" });
@@ -38,7 +41,7 @@ test("simple: type an idea, see it on a chart, test it on N trades, find it unde
 });
 test("simple: when a price source is down there is another way on", async ({ page: p }) => {
   await p.route(/bars\?source=bybit/, (r) => r.fulfill({ status: 502, json: { error: "Bybit could not be reached" } })); await p.goto("/"); await p.getByLabel("Type a trading idea").fill("Buy when RSI crosses above 30, stop 2%, target 2R"); await p.getByRole("button", { name: "Show me on a chart" }).click();
-  await expect(p.getByText("Bybit could not be reached")).toBeVisible({ timeout: 30_000 }); await p.getByRole("button", { name: "Use Bitstamp" }).click(); await expect(p.getByTestId("strategy-chart").getByText("BTCUSD", { exact: true })).toBeVisible({ timeout: 60_000 });
+  await expect(p.getByText("Bybit could not be reached")).toBeVisible({ timeout: 30_000 }); await p.getByRole("button", { name: "Use Bitstamp" }).click(); await expect(p.getByTestId("strategy-chart").getByText("BTCUSD", { exact: true })).toBeVisible({ timeout: 60_000 }); await expect.poll(() => candles(p)).toBeGreaterThan(300);
 });
 test("simple: an idea with no readable entry says so instead of testing something else", async ({ page: p }) => {
   await p.goto("/"); await p.getByLabel("Type a trading idea").fill("trade when the vibes are good, stop 1%"); await p.getByRole("button", { name: "Show me on a chart" }).click(); await expect(p.getByText("I couldn't tell when to buy or sell")).toBeVisible({ timeout: 20_000 }); await expect(p.getByRole("button", { name: /^Test it on/ })).toHaveCount(0);

@@ -100,7 +100,7 @@ async function keptBars(name: string, get: (from: number, to: number) => Promise
       if (settled) void barStore.put(key, a).catch(() => {});
     }
   }));
-  const all: number[][] = []; for (const a of parts) for (let i = 0; i < a.length; i += 6) if (a[i] >= from && a[i] < to) all.push([a[i], a[i + 1], a[i + 2], a[i + 3], a[i + 4], a[i + 5]]);
+  const all: number[][] = []; parts.forEach((a, k) => { for (let i = 0; i < a.length; i += 6) if (a[i] >= from && a[i] < to && a[i] >= starts[k] && a[i] < starts[k] + span) all.push([a[i], a[i + 1], a[i + 2], a[i + 3], a[i + 4], a[i + 5]]); });
   const out = new Float64Array(all.length * 6); all.forEach((r, i) => { for (let k = 0; k < 6; k++) out[k * all.length + i] = r[k]; });
   return out;
 }
@@ -157,14 +157,16 @@ async function bitstamp(symbol: string, tf: Timeframe, from: number, to: number)
       }
       if (!r) throw new HttpError("Bitstamp can't be reached from this browser. Link your server to use it, or pick Binance", 502);
       if (!r.ok) throw new HttpError(r.status === 404 ? `Bitstamp has no market called ${symbol}` : `Bitstamp refused the request (${r.status})`, 502);
-      const rows = realTrades(((await r.json()) as { data: { ohlc: BitstampRow[] } }).data.ohlc), a = new Float64Array(rows.length * 6);
+      // Bitstamp ignores the start and sends the last thousand bars before the end, so a short page overlaps the one before it.
+      const rows = realTrades(((await r.json()) as { data: { ohlc: BitstampRow[] } }).data.ohlc).filter((b) => b.t >= start && b.t < end), a = new Float64Array(rows.length * 6);
       rows.forEach((b, i) => a.set([b.t, b.o, b.h, b.l, b.c, b.v], i * 6));
       parts[k] = a;
       if (settled) void barStore.put(key, a).catch(() => {});
     }
   }));
   const rows: number[] = [];
-  parts.forEach((a, p) => { for (let i = 0; i < a.length; i += 6) if (a[i] >= from && a[i] < to) rows.push(p, i); });
+  // Checked again here for pages saved on this device before that was known.
+  parts.forEach((a, p) => { for (let i = 0; i < a.length; i += 6) if (a[i] >= from && a[i] < to && a[i] >= starts[p] && a[i] < starts[p] + page) rows.push(p, i); });
   const n = rows.length / 2, out = new Float64Array(n * 6);
   for (let i = 0; i < n; i++) for (let c = 0; c < 6; c++) out[c * n + i] = parts[rows[i * 2]][rows[i * 2 + 1] + c];
   return out;

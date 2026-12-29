@@ -174,3 +174,11 @@ test("the Android app: type an idea, connect Bybit, run it, and the order risks 
   await expect(p.getByText(/How this trade was sized/)).toBeVisible({ timeout: 20_000 }); await p.getByText(/How this trade was sized/).click(); await expect(p.getByText("Loss per unit")).toBeVisible(); await p.screenshot({ path: "test-results/live-calc.png" });
   await p.getByRole("button", { name: "Stop", exact: true }).click(); await p.getByRole("button", { name: "Close trade and stop" }).click(); await expect(p.getByText("Closed trades")).toContainText("1"); expect(errors).toEqual([]);
 });
+
+test("the browser edition: Bitstamp's overlapping pages never repeat a bar", async ({ page: p }) => {
+  let pages = 0; await p.route("https://www.bitstamp.net/**", async (r) => { pages++; const u = new URL(r.request().url()), x = await fetch(`http://127.0.0.1:4300${u.pathname}${u.search}`); await r.fulfill({ body: await x.text(), headers: { "content-type": "application/json", "access-control-allow-origin": "*" } }); });
+  await p.addInitScript(() => localStorage.setItem("tp-mode", "simple")); await p.goto(HOME); await p.getByLabel("Type a trading idea").fill("Trade BTC on the 15m chart. Buy when the 9 EMA crosses above the 21 EMA, sell when it crosses below. Stop 1.5 ATR, target 3R"); await p.getByRole("button", { name: "Show me on a chart" }).click();
+  await expect(p.getByTestId("strategy-chart").getByText(/^Example/)).toBeVisible({ timeout: 90_000 }); expect(pages).toBeGreaterThan(30);
+  // The same bars, asked for in one long stretch, must be strictly in order: the app refuses them otherwise and shows no example at all.
+  await expect(p.getByText("arrived out of order")).toHaveCount(0); await p.reload(); await expect(p.getByTestId("strategy-chart").getByText(/^Example/)).toBeVisible({ timeout: 60_000 });
+});

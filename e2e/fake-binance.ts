@@ -14,10 +14,10 @@ createServer((req, res) => {
   if (p === "/health") return send({});
   if (p === "/rss") { res.writeHead(200, { "content-type": "application/rss+xml" }); return void res.end(`<rss><channel>${["Bitcoin holds steady", "Ethereum upgrade goes live"].map((t, i) => `<item><title><![CDATA[${t}]]></title><link>https://news.example/${i}</link><pubDate>${new Date(Date.now() - (i + 1) * 600_000).toUTCString()}</pubDate></item>`).join("")}<item><title>Bad link</title><link>javascript:alert(1)</link><pubDate>${new Date().toUTCString()}</pubDate></item></channel></rss>`); }
   if (p === "/state") return send({ position, algos: [...algos.values()], orders });
-  // Bitstamp's candle format, including the zero-volume repeats it sends when nobody traded. Test data only.
+  // Bitstamp's candle format. Like the real one it ignores the start when an end is given, and sends the last bars before the end.
   if (p.startsWith("/api/v2/ohlc/")) {
     const step = Number(q.step) * 1000, tf = Object.entries({ "1m": 6e4, "5m": 3e5, "15m": 9e5, "30m": 18e5, "1h": 36e5, "4h": 144e5, "1d": 864e5 }).find(([, v]) => v === step)![0] as Timeframe, m = p.includes("btc") ? market : other;
-    return send({ data: { ohlc: m.bars(tf, Number(q.start) * 1000, Math.min(Number(q.end) * 1000 + 1, Date.now())).filter((x) => x.t >= Number(q.start) * 1000).slice(0, Number(q.limit)).map((b) => ({ timestamp: String(b.t / 1000), open: String(b.o), high: String(b.h), low: String(b.l), close: String(b.c), volume: String(b.v) })) } });
+    return send({ data: { ohlc: m.bars(tf, (Math.floor(Number(q.end) / Number(q.step)) - Number(q.limit)) * step, Math.min(Number(q.end) * 1000 + 1, Date.now())).slice(-Number(q.limit)).map((b) => ({ timestamp: String(b.t / 1000), open: String(b.o), high: String(b.h), low: String(b.l), close: String(b.c), volume: String(b.v) })) } });
   }
   if (p === "/fapi/v1/klines") { const b = market.bars(q.interval as Timeframe, Number(q.startTime), Math.min(Number(q.endTime) + 1, Date.now())).filter((x) => x.t >= Number(q.startTime)).slice(0, Number(q.limit)); return send(b.map((x) => [x.t, ...[x.o, x.h, x.l, x.c, x.v].map(String)])); }
   if (p === "/fapi/v1/exchangeInfo") return send({ symbols: [{ symbol: "BTCUSDT", filters: [{ filterType: "PRICE_FILTER", tickSize: "0.10" }, { filterType: "LOT_SIZE", stepSize: "0.001", minQty: "0.001" }, { filterType: "MIN_NOTIONAL", notional: "100" }] }] });

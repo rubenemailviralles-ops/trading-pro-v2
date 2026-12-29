@@ -52,7 +52,7 @@ async function main() {
   sh(`dumpsys deviceidle whitelist +${APP}`);
   sh(`am start -W -n ${APP}/.MainActivity`);
   let p = await page();
-  await p.sees("Strategies"); shot("1-home");
+  await p.sees("Systems"); shot("1-home");
 
   log("The bridge");
   // The page sets up its side of the bridge while loading; asking earlier loses the answer.
