@@ -85,11 +85,11 @@ async function main() {
   const o = await until("an order while locked", async () => { const s = await state(); return s.orders.length ? s : null; }, 150_000);
   check(o.orders[0].at > asleep, `the trade opened ${Math.round((o.orders[0].at - asleep) / 1000)} s after locking`);
   check(Math.abs(Number(o.orders[0].stopLoss) / Number(o.orders[0].avgPrice) - 0.95) < 0.01, "its stop went in with the order");
-  await wait(330_000);
-  { const x = (await state()).polls.filter((v) => v > asleep); log("   slow moments, seconds after locking:", x.flatMap((v, i) => (i && v - x[i - 1] > 7000 ? [`${Math.round((x[i - 1] - asleep) / 1000)}+${((v - x[i - 1]) / 1000).toFixed(1)}`] : [])).join(" ") || "none", `(${x.length} checks)`); }
+  await wait(600_000);
+  { const x = (await state()).polls.filter((v) => v > asleep); x.push(Date.now()); log("   slow moments, seconds after locking:", x.flatMap((v, i) => (i && v - x[i - 1] > 7000 ? [`${Math.round((x[i - 1] - asleep) / 1000)}+${((v - x[i - 1]) / 1000).toFixed(1)}`] : [])).join(" ") || "none", `(${x.length} checks)`); }
   { const q = await page(); log("   page", await q.run("JSON.stringify({ seen: document.visibilityState, events: JSON.parse(localStorage.getItem('tp:events') ?? '[]').slice(0, 5).map((e) => e.title + ': ' + e.body), slow: window.__slow })")); q.close(); }
-  const s1 = await state(), gap = gaps(s1.polls, asleep, Date.now()); check(sh("dumpsys deviceidle get deep") === "IDLE", "still in deep sleep"); check(gap < 12, `checked the price all through six minutes of sleep, longest gap ${gap.toFixed(1)} s`);
-  check(s1.orders.length === 1, "one trade, not two"); p = await page(); log("   the page thinks it is", await p.run("document.visibilityState")); p.close();
+  const s1 = await state(), gap = gaps(s1.polls, asleep, Date.now()); check(sh("dumpsys deviceidle get deep") === "IDLE", "still in deep sleep"); check(gap < 12, `checked the price all through ten minutes of sleep, longest gap ${gap.toFixed(1)} s`);
+  check(s1.orders.length === 1, "one trade, not two");
   check(sh("dumpsys notification --noredact").includes("long BTCUSDT"), "the notification shows the open trade");
 
   log("Android kills the app"); const old = pid(); sh(`run-as ${APP} kill -9 ${old}`); const killed = Date.now();
