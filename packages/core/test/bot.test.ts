@@ -3,7 +3,8 @@ import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeAll, describe, expect, test } from "vitest";
-import { DEMO_SYMBOLS, DemoMarket, FUNCTIONS, compile, runBacktest, seriesFromBars, tfToMs, toBotCode, type Bar, type Timeframe } from "../src";
+import { DEMO_SYMBOLS, DemoMarket, compile, runBacktest, seriesFromBars, tfToMs, toBotCode, type Bar, type Timeframe } from "../src";
+import { LONG_ONES, everyCall } from "./helpers";
 
 const has = (() => { try { execFileSync("dotnet", ["--version"]); return true; } catch { return false; } })(), H = 3_600_000;
 if (!has && process.env.CI) throw new Error(".NET is needed to check the cTrader robot");
@@ -55,9 +56,8 @@ describe.skipIf(!has)("the cTrader robot takes the same trades as the backtest",
     const total = robot(src, "15m", bars, 600, { guard: [100_000, 0, 10] }); const end = 1 + total.reduce((a, t) => a + t.pnl, 0) / 100_000; expect(end).toBeGreaterThan(0.915); expect(end).toBeLessThan(0.95);
   }, 120_000);
   test("every function gives the same values", () => {
-    const args: Record<string, string> = { macd: "close, 12, 26", macd_signal: "close, 12, 26, 9", macd_hist: "close, 12, 26, 9", bb_upper: "close, 20, 2", bb_lower: "close, 20, 2", stoch_k: "14, 3", stoch_d: "14, 3, 3", supertrend: "3, 10", supertrend_dir: "3, 10", range_high: "08:00, 11:00, newyork", range_low: "22:00, 03:00, tokyo", abs: "close - open", min: "close, ema(9)", max: "close, ema(9)", rising: "close, 2", falling: "close, 2", within: "close > open, 3" };
-    const list = [...Object.entries(FUNCTIONS).map(([n, d]) => `${n}(${args[n] ?? (d.args.length === 0 ? "" : d.args.length === 1 ? "14" : "close, 14")})`), "hl2", "hlc3 on 1h", "-close", "volume / sma(volume, 10)", "ema(close, 10)[3]", "atr(14) on 4h", "vwap() on 1h", "sma(close, 3) on 1d", "(ema(close, 3) on 4h) * 2"];
-    const bars = demo.bars("15m", START, START + 20 * 24 * H), series = seriesFromBars("S", "15m", bars), flag = (e: string) => /^(rising|falling|within)/.test(e), src = (e: string) => (flag(e) ? `long when ${e}\nstop 1%` : `long when close > 0\nstop ${e}`), codes = join(dir, "codes.txt");
+    const every = everyCall(START).filter((x) => !LONG_ONES.test(x.e)), list = [...every.map((x) => x.e), "hl2", "ohlc4", "hlc3 on 1h", "-close", "volume / sma(volume, 10)", "ema(close, 10)[3]", "atr(14) on 4h", "vwap() on 1h", "sma(close, 3) on 1d", "(ema(close, 3) on 4h) * 2", "michaels_top() on 1h"];
+    const bars = demo.bars("15m", START, START + 20 * 24 * H), series = seriesFromBars("S", "15m", bars), flag = (e: string) => every.some((x) => x.e === e && x.cond), src = (e: string) => (flag(e) ? `long when ${e}\nstop 1%` : `long when close > 0\nstop ${e}`), codes = join(dir, "codes.txt");
     writeFileSync(codes, list.map((e) => `${flag(e) ? "r" : "d"} ${toBotCode(strat(src(e)).ast, "15m", 500)}`).join("\n"));
     const got = execFileSync("dotnet", [dll, "values", csv("values.csv", bars), "900", codes], { env, maxBuffer: 1e9 }).toString().trim().split("\n");
     list.forEach((e, n) => { const v = strat(src(e)).evaluate(series), app = flag(e) ? v.long! : (v.stop as { v: Float64Array }).v; let seen = 0; got[n].split(" ").map(Number).forEach((g, i) => { const w = app[i]; if (Number.isNaN(w) !== Number.isNaN(g) || Math.abs(g - w) > Math.max(1e-9, Math.abs(w) * 1e-9)) throw new Error(`${e}, bar ${i}: app ${w}, robot ${g}`); if (w === w) seen++; }); expect(seen, e).toBeGreaterThan(100); });

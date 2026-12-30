@@ -4,7 +4,8 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import { DEMO_SYMBOLS, DemoMarket, FUNCTIONS, compile, runBacktest, seriesFromBars, tfToMs, toMql5, zoneOffset, type Bar, type Timeframe } from "../src";
+import { DEMO_SYMBOLS, DemoMarket, compile, runBacktest, seriesFromBars, tfToMs, toMql5, zoneOffset, type Bar, type Timeframe } from "../src";
+import { LONG_ONES, everyCall } from "./helpers";
 
 const has = (() => { try { execFileSync("g++", ["--version"]); return true; } catch { return false; } })(), H = 3_600_000;
 if (!has && process.env.CI) throw new Error("g++ is needed to check the MetaTrader export");
@@ -55,19 +56,21 @@ describe.skipIf(!has)("the exported Expert Advisor, compiled and run, takes the 
     expect(off, "trades whose result differs").toBeLessThanOrEqual(scaled ? Math.ceil(want.length * 0.05) : 0);
   }, 120_000);
   test("every function in the language is ported and gives the same values", async () => {
-    const args: Record<string, string> = { macd: "close, 12, 26", macd_signal: "close, 12, 26, 9", macd_hist: "close, 12, 26, 9", bb_upper: "close, 20, 2", bb_lower: "close, 20, 2", stoch_k: "14, 3", stoch_d: "14, 3, 3", supertrend: "3, 10", supertrend_dir: "3, 10", range_high: "08:00, 11:00, newyork", range_low: "22:00, 03:00, tokyo", abs: "close - open", min: "close, ema(9)", max: "close, ema(9)", rising: "close, 2", falling: "close, 2", within: "close > open, 3" };
-    const exprs = Object.entries(FUNCTIONS).map(([n, d]) => `${n}(${args[n] ?? (d.args.length === 0 ? "" : d.args.length === 1 ? "14" : "close, 14")})`), more = ["hl2", "hlc3 on 1h", "-close", "volume / sma(volume, 10)", "ema(close, 10)[3]", "atr(14) on 4h", "vwap() on 1h", "sma(close, 3) on 1d"];
-    const bars = demo.bars("15m", START, START + 20 * 24 * H), dir = mkdtempSync(join(tmpdir(), "mq5-")), series = seriesFromBars("S", "15m", bars), flag = (e: string) => /^(rising|falling|within)/.test(e);
-    const app = [...exprs, ...more].map((e) => { const v = strat(flag(e) ? `long when ${e}\nstop 1%` : `long when close > 0\nstop ${e}`).evaluate(series); return flag(e) ? v.long! : (v.stop as { v: Float64Array }).v; });
-    const jobs = [...exprs, ...more].map((e, k) => async () => {
-      const st = strat(flag(e) ? `long when ${e}\nstop 1%` : `long when close > 0\nstop ${e}`), code = toCpp(toMql5(st.ast, "15m", 500)).replace(/\nint main[\s\S]*$/, `
-int main(int, char **v) { FILE *f = fopen(v[1], "r"); MqlRates r; Series s; s.n = 0; s.sec = 900; while (fscanf(f, "%ld,%lf,%lf,%lf,%lf,%ld", &r.time, &r.open, &r.high, &r.low, &r.close, &r.tick_volume) == 6) AddBar(s, r.time, r.open, r.high, r.low, r.close, r.tick_volume); Rules(s); for (int i = 0; i < s.n; i++) printf("%.10g\\n", ${flag(e) ? "r_long" : "d_stop"}[i]); }`);
+    const more = ["hl2", "ohlc4", "hlc3 on 1h", "-close", "volume / sma(volume, 10)", "ema(close, 10)[3]", "atr(14) on 4h", "vwap() on 1h", "sma(close, 3) on 1d", "michaels_top() on 1h", "stochrsi_k() on 1h"].map((e) => ({ e, cond: false }));
+    const all = [...everyCall(START).filter((x) => !LONG_ONES.test(x.e)), ...more], bars = demo.bars("15m", START, START + 20 * 24 * H).map((b) => ({ ...b, v: Math.round(b.v) })), dir = mkdtempSync(join(tmpdir(), "mq5-")), series = seriesFromBars("S", "15m", bars);
+    writeFileSync(join(dir, "b.csv"), bars.map((b) => [b.t / 1000, b.o, b.h, b.l, b.c, b.v].join()).join("\n"));
+    // Four at a time, because compiling is the slow part.
+    const four = (xs: typeof all) => Array.from({ length: Math.ceil(xs.length / 4) }, (_, k) => xs.slice(k * 4, k * 4 + 4));
+    const jobs = [...four(all.filter((x) => x.cond)), ...four(all.filter((x) => !x.cond))].map((xs, k) => async () => {
+      const x = [0, 1, 2, 3].map((i) => (xs[i] ?? xs[0]).e), cond = xs[0].cond, names = cond ? ["r_long", "r_short", "r_exitLong", "r_exitShort"] : ["d_stopL", "d_stopS", "d_targetL", "d_targetS"];
+      const st = strat(cond ? `long when ${x[0]}\nshort when ${x[1]}\nexit long when ${x[2]}\nexit short when ${x[3]}\nstop 1%` : `long when close > 0\nshort when close > 0\nstop long at ${x[0]}\nstop short at ${x[1]}\ntarget long at ${x[2]}\ntarget short at ${x[3]}`);
+      const ev = st.evaluate(series), stop = ev.stop as { long: Float64Array; short: Float64Array }, target = ev.target as { long: Float64Array; short: Float64Array }, app = cond ? [ev.long!, ev.short!, ev.exitLong!, ev.exitShort!] : [stop.long, stop.short, target.long, target.short];
+      const code = toCpp(toMql5(st.ast, "15m", 500)).replace(/\nint main[\s\S]*$/, `
+int main(int, char **v) { FILE *f = fopen(v[1], "r"); MqlRates r; Series s; s.n = 0; s.sec = 900; while (fscanf(f, "%ld,%lf,%lf,%lf,%lf,%ld", &r.time, &r.open, &r.high, &r.low, &r.close, &r.tick_volume) == 6) AddBar(s, r.time, r.open, r.high, r.low, r.close, r.tick_volume); Rules(s); for (int i = 0; i < s.n; i++) printf("%.12g %.12g %.12g %.12g\\n", ${names.map((n) => `${n}[i]`).join(", ")}); }`);
       writeFileSync(join(dir, `${k}.cpp`), code); await promisify(execFile)("g++", ["-std=c++20", "-O0", "-w", "-o", join(dir, `${k}`), join(dir, `${k}.cpp`)]);
-      writeFileSync(join(dir, "b.csv"), bars.map((b) => [b.t / 1000, b.o, b.h, b.l, b.c, Math.round(b.v)].join()).join("\n"));
-      const got = execFileSync(join(dir, `${k}`), [join(dir, "b.csv")]).toString().trim().split("\n").map(Number); let seen = 0;
+      const got = execFileSync(join(dir, `${k}`), [join(dir, "b.csv")], { maxBuffer: 1e8 }).toString().trim().split("\n").map((l) => l.split(" ").map(Number));
       expect(got).toHaveLength(bars.length);
-      got.forEach((g, i) => { const w = app[k][i], none = g > 1e300; if (Number.isNaN(w) !== none) throw new Error(`${e}, bar ${i}: app ${w}, EA ${g}`); if (none) return; seen++; if (Math.abs(g - w) > Math.max(1e-6, Math.abs(w) * (/volume|vwap/.test(e) ? 1e-3 : 1e-7))) throw new Error(`${e}, bar ${i}: app ${w}, EA ${g}`); });
-      expect(seen, e).toBeGreaterThan(100);
+      xs.forEach(({ e }, c) => { let seen = 0; got.forEach((row, i) => { const g = row[c], w = app[c][i], none = !(g < 1e300); if (Number.isNaN(w) !== none) throw new Error(`${e}, bar ${i}: app ${w}, EA ${g}`); if (none) return; seen++; if (Math.abs(g - w) > Math.max(1e-6, Math.abs(w) * 1e-7)) throw new Error(`${e}, bar ${i}: app ${w}, EA ${g}`); }); expect(seen, e).toBeGreaterThan(100); });
     });
     await Promise.all(Array.from({ length: 4 }, async () => { for (let j = jobs.shift(); j; j = jobs.shift()) await j(); }));
   }, 300_000);

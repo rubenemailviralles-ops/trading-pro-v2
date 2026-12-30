@@ -131,7 +131,7 @@ class Line {
         try { tfToMs(t.s); } catch (x) { throw new ParseError((x as Error).message, t); }
         walk(e, (x) => {
           if (x.k === "on") throw new ParseError("One timeframe is enough here: \"on\" can't be nested", t);
-          if (x.k === "call" && x.fn.startsWith("range_")) throw new ParseError(`${x.fn} follows the clock already, so it can't be combined with "on"`, t);
+          if (x.k === "call" && FUNCTIONS[x.fn].noOn) throw new ParseError(`${x.fn} follows the clock already, so it can't be combined with "on"`, t);
         });
         this.i += 2;
         e = { k: "on", e, tf: t.s, at: join(e.at, t) };
@@ -180,6 +180,9 @@ class Line {
       if (kind === "len" && !(a.k === "num" && Number.isInteger(a.v) && a.v >= 1 && a.v <= 5000))
         throw new ParseError(`${fn}: length must be a whole number from 1 to 5000`, a.at);
       if (kind === "num" && !(a.k === "num" && a.v > 0)) throw new ParseError(`${fn}: this setting must be a positive number`, a.at);
+      if (kind === "back" && !(a.k === "num" && Number.isInteger(a.v) && a.v >= 0 && a.v <= 5000)) throw new ParseError(`${fn}: use a whole number of bars, 0 or more`, a.at);
+      if (kind === "val" && !(a.k === "num" && Number.isFinite(a.v))) throw new ParseError(`${fn} needs a price here`, a.at);
+      if (kind === "time" && !(a.k === "num" && a.v >= 0)) throw new ParseError(`${fn} needs a time like "2026-01-31 14:30"`, a.at);
       if (kind === "clock" && !(a.k === "num" && a.v >= 0 && a.v <= 1440)) throw new ParseError(`${fn} needs times like 09:30`, a.at);
       if (kind === "zone" && !(a.k === "name" && (ZONES as readonly string[]).includes(a.name))) throw new ParseError(`Time zone must be one of ${ZONES.join(", ")}`, a.at);
       if (kind === "src") this.wantNumber(a);
@@ -190,6 +193,11 @@ class Line {
   private arg(): Expr {
     const t = this.peek();
     if (t?.t === "clock") { this.i++; return { k: "num", v: t.n, at: t }; }
+    if (t?.t === "str") {
+      const m = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?$/.exec(t.s.trim()), v = m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +(m[4] ?? 0), +(m[5] ?? 0)) : NaN;
+      if (!Number.isFinite(v)) throw new ParseError('Write times as "2026-01-31 14:30"', t);
+      this.i++; return { k: "num", v, at: t };
+    }
     if (t?.t === "id" && (ZONES as readonly string[]).includes(t.s.toLowerCase())) { this.i++; return { k: "name", name: t.s.toLowerCase(), at: t }; }
     return this.expr();
   }
@@ -240,7 +248,7 @@ export function scaleOf(e: Expr, vars: Map<string, Scale>): Scale {
     case "name": return vars.get(e.name) ?? SOURCES[e.name]?.scale ?? "range";
     case "not": return "cond";
     case "neg": case "prev": case "on": return scaleOf(e.e, vars);
-    case "call": { const s = FUNCTIONS[e.fn].scale; return s === "same" ? scaleOf(e.args[0], vars) : s; }
+    case "call": { const d = FUNCTIONS[e.fn]; return d.scale === "same" ? scaleOf(e.args[d.args.indexOf("src")], vars) : d.scale; }
     case "bin": {
       if (!["+", "-", "*", "/"].includes(e.op)) return "cond";
       const l = scaleOf(e.l, vars), r = scaleOf(e.r, vars);
@@ -255,10 +263,13 @@ export function scaleOf(e: Expr, vars: Map<string, Scale>): Scale {
 function example(fn: string): string {
   const d = FUNCTIONS[fn];
   const base = d.args.length - (d.defaults?.length ?? 0);
-  const v = d.args.map((a, i) => (i >= base ? d.defaults![i - base] : a === "src" ? "close" : a === "clock" ? (i ? "10:00" : "09:30") : a === "cond" ? "close > open" : 20));
+  const v = d.args.map((a, i) => (i >= base ? d.defaults![i - base] : a === "src" ? "close" : a === "clock" ? (i ? "10:00" : "09:30") : a === "cond" ? "close > open" : a === "time" ? `"2026-01-31 ${i ? 18 : 14}:30"` : 20));
   return `${fn}(${v.join(", ")})`;
 }
 const join = (a: Span, b: Span): Span => (a.line === b.line ? { line: a.line, col: a.col, endCol: Math.max(a.endCol, b.endCol) } : a);
+
+/** One expression with extra names allowed, for the indicators written in the language itself. */
+export function parseExpr(text: string, names: Record<string, Scale>): Expr { const p = new Line(lexLine(text, 1), new Map(Object.entries(names))), e = p.expr(); p.done(); return e; }
 
 export interface ParseResult { ast: StrategyAst; vars: Map<string, Scale>; errors: ScriptError[] }
 

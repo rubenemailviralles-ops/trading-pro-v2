@@ -20,6 +20,11 @@ template <class A, class B> auto MathMax(A a, B b) { typedef typename std::commo
 template <class A, class B> auto MathMin(A a, B b) { typedef typename std::common_type<A, B>::type C; return (C)a < (C)b ? (C)a : (C)b; }
 #define MathAbs std::fabs
 #define MathSqrt std::sqrt
+#define MathLog std::log
+#define MathExp std::exp
+#define MathArctan std::atan
+#define MathCos std::cos
+#define MathCeil std::ceil
 #define MathFloor std::floor
 #define MathRound std::round
 bool MathIsValidNumber(double x) { return std::isfinite(x); }

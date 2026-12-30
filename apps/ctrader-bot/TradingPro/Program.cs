@@ -104,6 +104,126 @@ namespace TradingPro
         public static double[] Within(double[] x, int len) { var o = new double[x.Length]; int last = int.MinValue / 2; for (int i = 0; i < x.Length; i++) { if (x[i] == 1) last = i; o[i] = i - last < len ? 1 : 0; } return o; }
         public static double[] Prev(double[] x, int n) { var o = Blank(x.Length); for (int i = n; i < x.Length; i++) o[i] = x[i - n]; return o; }
         public static double[] Cross(double[] a, double[] b, bool up) { var o = new double[a.Length]; for (int i = 1; i < o.Length; i++) o[i] = (up ? a[i] > b[i] && a[i - 1] <= b[i - 1] : a[i] < b[i] && a[i - 1] >= b[i - 1]) ? 1 : 0; return o; }
+        // ---------- More building blocks, ports of indicators/more.ts
+        static double[] Windows(double[] x, int len, Func<int, double> f) { var o = Blank(x.Length); for (int i = First(x) + len - 1; i < x.Length; i++) o[i] = f(i); return o; }
+        public static double[] Iff(double[] c, double[] a, double[] b) { var o = new double[c.Length]; for (int i = 0; i < o.Length; i++) o[i] = c[i] == 1 ? a[i] : b[i]; return o; }
+        public static double[] Cum(double[] x) { var o = Blank(x.Length); double sum = 0; for (int i = First(x); i < x.Length; i++) { if (Ok(x[i])) sum += x[i]; o[i] = sum; } return o; }
+        public static double[] DaySum(Series s, double[] x) { var o = new double[s.N]; long day = -1; double sum = 0; for (int i = 0; i < s.N; i++) { long d = Clock.Floor(s.T[i], Clock.Day); if (d != day) { day = d; sum = 0; } if (Ok(x[i])) sum += x[i]; o[i] = sum; } return o; }
+        public static double[] BarNumber(int n) { var o = new double[n]; for (int i = 0; i < n; i++) o[i] = i; return o; }
+        public static double[] MeanDev(double[] x, int len) => Windows(x, len, i => { double m = 0, d = 0; for (int k = i - len + 1; k <= i; k++) m += x[k]; m /= len; for (int k = i - len + 1; k <= i; k++) d += Math.Abs(x[k] - m); return d / len; });
+        public static double[] LinReg(double[] x, int len, int back) { double mx = (len - 1) / 2.0, sxx = (double)len * ((double)len * len - 1) / 12; return Windows(x, len, i => { double my = 0, sxy = 0; for (int k = 0; k < len; k++) my += x[i - len + 1 + k]; my /= len; for (int k = 0; k < len; k++) sxy += (k - mx) * (x[i - len + 1 + k] - my); return my + (sxx > 0 ? sxy / sxx : 0) * (len - 1 - back - mx); }); }
+        public static double[] Correl(double[] x, double[] y, int len)
+        {
+            var o = Blank(x.Length);
+            for (int i = Math.Max(First(x), First(y)) + len - 1; i < x.Length; i++)
+            {
+                double mx = 0, my = 0, a = 0, b = 0, c = 0; for (int k = i - len + 1; k <= i; k++) { mx += x[k]; my += y[k]; } mx /= len; my /= len;
+                for (int k = i - len + 1; k <= i; k++) { double p = x[k] - mx, q = y[k] - my; a += p * q; b += p * p; c += q * q; }
+                if (b > 0 && c > 0) o[i] = a / Math.Sqrt(b * c);
+            }
+            return o;
+        }
+        public static double[] PercentRank(double[] x, int len) => Windows(x, len + 1, i => { int c = 0; for (int k = 1; k <= len; k++) if (x[i - k] <= x[i]) c++; return (double)c / len * 100; });
+        public static double[] Percentile(double[] x, int len, double pct) { int want = Math.Min(len, Math.Max(1, (int)Math.Ceiling(pct / 100 * len))); return Windows(x, len, i => { var w = new double[len]; Array.Copy(x, i - len + 1, w, 0, len); Array.Sort(w); return w[want - 1]; }); }
+        public static double[] UpDown(double[] x) { var o = Blank(x.Length); int r = 0, s = First(x); for (int i = s; i < x.Length; i++) { if (i == s || x[i] == x[i - 1]) r = 0; else if (x[i] > x[i - 1]) r = r <= 0 ? 1 : r + 1; else r = r >= 0 ? -1 : r - 1; o[i] = r; } return o; }
+        public static double[] Age(double[] x, int len, int sign) { var e = Extreme(x, len, sign); var o = Blank(x.Length); for (int i = 0; i < x.Length; i++) if (Ok(e[i])) { int k = 0; while (x[i - k] != e[i]) k++; o[i] = k; } return o; }
+        public static double[] SameTime(Series s, double[] x, int days)
+        {
+            var o = Blank(s.N); var last = new Dictionary<long, int>(); var before = new int[s.N];
+            for (int i = 0; i < s.N; i++) { long m = s.T[i] - Clock.Floor(s.T[i], Clock.Day) * Clock.Day; before[i] = last.TryGetValue(m, out int b) ? b : -1; last[m] = i; double sum = 0; int got = 0; for (int j = before[i]; j >= 0 && got < days; j = before[j]) { sum += x[j]; got++; } if (got == days) o[i] = sum / days; }
+            return o;
+        }
+        public static double[] Weighted(double[] x, int len, Func<int, double> weight) { var w = new double[len]; double all = 0; for (int k = 0; k < len; k++) all += w[k] = weight(k); return Windows(x, len, i => { double s = 0; for (int k = 0; k < len; k++) s += x[i - len + 1 + k] * w[k]; return s / all; }); }
+        public static double[] Alma(double[] x, int len, double offset, double sigma) { double m = offset * (len - 1), q = len / sigma; return Weighted(x, len, k => Math.Exp(-(k - m) * (k - m) / (2 * q * q))); }
+        public static double[] Hamming(double[] x, int len) => Weighted(x, len, k => len == 1 ? 1 : 0.54 - 0.46 * Math.Cos(2 * Math.PI * k / (len - 1)));
+        public static double[] Rci(double[] x, int len) => Windows(x, len, i => { double d2 = 0; for (int k = 0; k < len; k++) { int above = 0, same = 0; for (int j = 0; j < len; j++) { if (x[i - j] > x[i - k]) above++; else if (x[i - j] == x[i - k]) same++; } double d = k - (above + (same - 1) / 2.0); d2 += d * d; } return len > 1 ? 100 * (1 - 6 * d2 / ((double)len * ((double)len * len - 1))) : 0; });
+        public static double[] Kama(double[] x, int len, int fast, int slow)
+        {
+            var o = Blank(x.Length); double f = 2.0 / (fast + 1), s = 2.0 / (slow + 1), prev = NA;
+            for (int i = First(x) + len; i < x.Length; i++) { double v = 0; for (int k = i - len + 1; k <= i; k++) v += Math.Abs(x[k] - x[k - 1]); double er = v > 0 ? Math.Abs(x[i] - x[i - len]) / v : 0, a = (er * (f - s) + s) * (er * (f - s) + s); if (!Ok(prev)) prev = x[i]; o[i] = prev = a * x[i] + (1 - a) * prev; }
+            return o;
+        }
+        public static double[] McGinley(double[] x, int len) { var e = Ema(x, len); var o = Blank(x.Length); double p = NA; for (int i = 0; i < x.Length; i++) { if (!Ok(e[i])) continue; if (Ok(p)) { double q = x[i] / p; p += (x[i] - p) / (len * q * q * q * q); } else p = e[i]; o[i] = p; } return o; }
+        public static double[] Fisher(Series s, int len)
+        {
+            var m = Zip(s.H.ToArray(), s.L.ToArray(), (h, l) => (h + l) / 2); var hi = Extreme(m, len, 1); var lo = Extreme(m, len, -1); var o = Blank(s.N); double v = 0, f = 0;
+            for (int i = len - 1; i < s.N; i++) { double w = hi[i] - lo[i]; v = 0.66 * ((w != 0 ? (m[i] - lo[i]) / w : 0.5) - 0.5) + 0.67 * v; v = v > 0.99 ? 0.999 : v < -0.99 ? -0.999 : v; o[i] = f = 0.5 * Math.Log((1 + v) / (1 - v)) + 0.5 * f; }
+            return o;
+        }
+        public static double[] Psar(Series s, double start, double step, double most)
+        {
+            var o = Blank(s.N); if (s.N < 2) return o;
+            bool up = s.C[1] > s.C[0]; double ep = up ? s.H[1] : s.L[1], sar = up ? s.L[0] : s.H[0], af = start;
+            for (int i = 1; i < s.N; i++)
+            {
+                sar += af * (ep - sar); bool turned = i == 1;
+                if (up ? sar > s.L[i] : sar < s.H[i]) { turned = true; up = !up; sar = up ? Math.Min(s.L[i], ep) : Math.Max(s.H[i], ep); ep = up ? s.H[i] : s.L[i]; af = start; }
+                if (!turned && (up ? s.H[i] > ep : s.L[i] < ep)) { ep = up ? s.H[i] : s.L[i]; af = Math.Min(af + step, most); }
+                int j = Math.Max(0, i - 2); sar = up ? Math.Min(sar, Math.Min(s.L[i - 1], s.L[j])) : Math.Max(sar, Math.Max(s.H[i - 1], s.H[j])); o[i] = sar;
+            }
+            return o;
+        }
+        public static double[] VolStop(Series s, int len, double mult)
+        {
+            var a = Atr(s, len); var r = Tr(s); var o = Blank(s.N); bool up = true; double hi = 0, lo = 0, stop = 0;
+            for (int i = 0; i < s.N; i++)
+            {
+                double c = s.C[i], w = Ok(a[i]) ? a[i] * mult : r[i]; hi = i > 0 ? Math.Max(hi, c) : c; lo = i > 0 ? Math.Min(lo, c) : c;
+                stop = i == 0 ? c : up ? Math.Max(stop, hi - w) : Math.Min(stop, lo + w); bool now = c >= stop;
+                if (now != up) { hi = lo = c; stop = now ? c - w : c + w; } up = now; if (Ok(a[i])) o[i] = stop;
+            }
+            return o;
+        }
+        static bool IsPivot(double[] x, int p, int left, int right, int sign) { if (p - left < 0 || !Ok(x[p - left])) return false; for (int k = p - left; k < p; k++) if (sign * x[k] > sign * x[p]) return false; for (int k = p + 1; k <= p + right; k++) if (sign * x[k] >= sign * x[p]) return false; return true; }
+        public static double[] Swing(double[] x, int left, int right, int sign) { var o = Blank(x.Length); double v = NA; for (int i = 0; i < x.Length; i++) { if (i >= right && IsPivot(x, i - right, left, right, sign)) v = x[i - right]; o[i] = v; } return o; }
+        public static double[] TrendLine(double[] x, int left, int right, int sign) { var o = Blank(x.Length); int a = -1, b = -1; for (int i = 0; i < x.Length; i++) { if (i >= right && IsPivot(x, i - right, left, right, sign)) { a = b; b = i - right; } if (a >= 0) o[i] = x[b] + (x[b] - x[a]) / (b - a) * (i - b); } return o; }
+        public static double[] Diverge(Series s, double[] x, int left, int right, int sign) { var o = new double[s.N]; int a = -1; for (int i = 0; i < s.N; i++) { int b = i - right; if (b < 0 || !IsPivot(x, b, left, right, sign)) continue; if (a >= 0 && b - a >= 5 && b - a <= 60 && (sign > 0 ? s.H[b] > s.H[a] : s.L[b] < s.L[a]) && sign * x[b] < sign * x[a]) o[i] = 1; a = b; } return o; }
+        public static double[] ZigZag(Series s, double dev, int which)
+        {
+            var o = Blank(s.N); double hi = 0, lo = 0, k = dev / 100; int dir = 0;
+            for (int i = 0; i < s.N; i++)
+            {
+                double h = s.H[i], l = s.L[i];
+                if (i == 0) { hi = h; lo = l; }
+                else if (dir == 0) { hi = Math.Max(hi, h); lo = Math.Min(lo, l); if (hi >= lo * (1 + k)) dir = h == hi ? 1 : -1; }
+                else if (dir > 0) { if (h > hi) hi = h; else if (l <= hi * (1 - k)) { dir = -1; lo = l; } }
+                else if (l < lo) lo = l; else if (h >= lo * (1 + k)) { dir = 1; hi = h; }
+                if (dir != 0) o[i] = which > 0 ? hi : which < 0 ? lo : dir;
+            }
+            return o;
+        }
+        // ---------- Price action, ports of indicators/smart.ts
+        public static double[] Gaps(Series s, double least, int which)
+        {
+            var a = Atr(s, 14); var r = Tr(s); var o = Blank(s.N); double bt = NA, bb = NA, st = NA, sb = NA;
+            for (int i = 0; i < s.N; i++)
+            {
+                double c = s.C[i]; bool up = c > st, down = c < bb, nb = false, ns = false;
+                if (down) bt = bb = NA; if (up) st = sb = NA;
+                if (i >= 2) { double w = least * (Ok(a[i]) ? a[i] : r[i]); if (s.L[i] - s.H[i - 2] > w) { bt = s.L[i]; bb = s.H[i - 2]; nb = true; } if (s.L[i - 2] - s.H[i] > w) { st = s.L[i - 2]; sb = s.H[i]; ns = true; } }
+                o[i] = which switch { 0 => bt, 1 => bb, 2 => st, 3 => sb, 4 => nb ? 1 : 0, 5 => ns ? 1 : 0, 6 => up ? 1 : 0, _ => down ? 1 : 0 };
+            }
+            return o;
+        }
+        public static double[] Blocks(Series s, int left, int right, int which)
+        {
+            bool up = which < 2; var lv = up ? Swing(s.H.ToArray(), left, right, 1) : Swing(s.L.ToArray(), left, right, -1); var o = Blank(s.N); double top = NA, bottom = NA;
+            for (int i = 1; i < s.N; i++)
+            {
+                if (up ? s.C[i] < bottom : s.C[i] > top) top = bottom = NA;
+                if (up ? s.C[i] > lv[i] && s.C[i - 1] <= lv[i - 1] : s.C[i] < lv[i] && s.C[i - 1] >= lv[i - 1]) for (int k = i - 1; k >= Math.Max(0, i - 50); k--) if (up ? s.C[k] < s.O[k] : s.C[k] > s.O[k]) { top = s.H[k]; bottom = s.L[k]; break; }
+                o[i] = which % 2 == 1 ? bottom : top;
+            }
+            return o;
+        }
+        public static double[] ValueWhen(double[] c, double[] x) { var o = new double[x.Length]; double v = NA; for (int i = 0; i < x.Length; i++) { if (c[i] == 1) v = x[i]; o[i] = v; } return o; }
+        public static double[] Since(double[] c, double[] x, int sign) { var o = new double[x.Length]; double v = NA; for (int i = 0; i < x.Length; i++) { if (c[i] == 1 && (i == 0 || c[i - 1] != 1)) v = x[i]; else if (Ok(v) && Ok(x[i])) v = sign > 0 ? Math.Max(v, x[i]) : Math.Min(v, x[i]); o[i] = v; } return o; }
+        public static double[] FirstSince(double[] start, double[] c) { var o = new double[c.Length]; bool armed = false; for (int i = 0; i < c.Length; i++) { if (start[i] == 1 && (i == 0 || start[i - 1] != 1)) armed = true; if (armed && c[i] == 1) { armed = false; o[i] = 1; } } return o; }
+        public static double[] NextLevel(Series s, double[] a, double[] b, int sign) { var o = Blank(s.N); for (int i = 0; i < s.N; i++) { bool p = sign * (a[i] - s.C[i]) > 0, q = sign * (b[i] - s.C[i]) > 0; if (p && q) o[i] = sign > 0 ? Math.Min(a[i], b[i]) : Math.Max(a[i], b[i]); else if (p) o[i] = a[i]; else if (q) o[i] = b[i]; } return o; }
+        /// What a person drew counts from its last point on.
+        public static double[] Drawn(Series s, double t1, double p1, double t2, double p2, double from) { var o = Blank(s.N); double start = Math.Max(t1, Math.Max(t2, from)), m = t2 == t1 ? 0 : (p2 - p1) / (t2 - t1); for (int i = 0; i < s.N; i++) if (s.T[i] >= start) o[i] = p1 + m * (s.T[i] - t1); return o; }
+        public static double[] After(Series s, double from) { var o = new double[s.N]; for (int i = 0; i < s.N; i++) o[i] = s.T[i] >= from ? 1 : 0; return o; }
+        public static double[] Avwap(Series s, double from) { var o = Blank(s.N); if (s.N == 0 || s.T[0] > from) return o; double pv = 0, vol = 0; for (int i = 0; i < s.N; i++) { if (s.T[i] < from) continue; double w = s.V[i] > 0 ? s.V[i] : 1e-9; pv += (s.H[i] + s.L[i] + s.C[i]) / 3 * w; vol += w; o[i] = pv / vol; } return o; }
         /// Bigger bars, and for each base bar the last bigger one that had closed by then.
         public static (Series, int[]) Resample(Series s, long sec)
         {
@@ -197,6 +317,17 @@ namespace TradingPro
                 case "range_high": return Ind.WindowRange(s, N(1), N(2), N(3), true); case "range_low": return Ind.WindowRange(s, N(1), N(2), N(3), false);
                 case "abs": return Array.ConvertAll(A(1), Math.Abs); case "min": return Ind.Zip(A(1), A(2), Math.Min); case "max": return Ind.Zip(A(1), A(2), Math.Max);
                 case "rising": return Ind.Streak(A(1), N(2), 1); case "falling": return Ind.Streak(A(1), N(2), -1); case "within": return Ind.Within(A(1), N(2));
+                case "iff": return Ind.Iff(A(1), A(2), A(3)); case "cum": return Ind.Cum(A(1)); case "day_sum": return Ind.DaySum(s, A(1)); case "bar_number": return Ind.BarNumber(s.N);
+                case "sqrt": return Array.ConvertAll(A(1), Math.Sqrt); case "log": return Array.ConvertAll(A(1), x => x > 0 ? Math.Log(x) : double.NaN); case "exp": return Array.ConvertAll(A(1), Math.Exp); case "atan": return Array.ConvertAll(A(1), Math.Atan);
+                case "meandev": return Ind.MeanDev(A(1), N(2)); case "linreg": return Ind.LinReg(A(1), N(2), N(3)); case "correlation": return Ind.Correl(A(1), A(2), N(3)); case "percentrank": return Ind.PercentRank(A(1), N(2)); case "percentile": return Ind.Percentile(A(1), N(2), F(3)); case "updown": return Ind.UpDown(A(1));
+                case "high_age": return Ind.Age(A(1), N(2), 1); case "low_age": return Ind.Age(A(1), N(2), -1); case "same_time_avg": return Ind.SameTime(s, A(1), N(2)); case "alma": return Ind.Alma(A(1), N(2), F(3), F(4)); case "hamming": return Ind.Hamming(A(1), N(2));
+                case "rci": return Ind.Rci(A(1), N(2)); case "kama": return Ind.Kama(A(1), N(2), N(3), N(4)); case "mcginley": return Ind.McGinley(A(1), N(2)); case "fisher": return Ind.Fisher(s, N(1)); case "psar": return Ind.Psar(s, F(1), F(2), F(3)); case "volatility_stop": return Ind.VolStop(s, N(1), F(2));
+                case "swing_high": return Ind.Swing(s.H.ToArray(), N(1), N(2), 1); case "swing_low": return Ind.Swing(s.L.ToArray(), N(1), N(2), -1); case "auto_resistance": return Ind.TrendLine(s.H.ToArray(), N(1), N(2), 1); case "auto_support": return Ind.TrendLine(s.L.ToArray(), N(1), N(2), -1);
+                case "bull_divergence": return Ind.Diverge(s, A(1), N(2), N(3), -1); case "bear_divergence": return Ind.Diverge(s, A(1), N(2), N(3), 1); case "zigzag_high": return Ind.ZigZag(s, F(1), 1); case "zigzag_low": return Ind.ZigZag(s, F(1), -1); case "zigzag_dir": return Ind.ZigZag(s, F(1), 0);
+                case "bull_fvg_top": return Ind.Gaps(s, F(1), 0); case "bull_fvg_bottom": return Ind.Gaps(s, F(1), 1); case "bear_fvg_top": return Ind.Gaps(s, F(1), 2); case "bear_fvg_bottom": return Ind.Gaps(s, F(1), 3); case "new_bull_fvg": return Ind.Gaps(s, F(1), 4); case "new_bear_fvg": return Ind.Gaps(s, F(1), 5); case "inverse_fvg_up": return Ind.Gaps(s, F(1), 6); case "inverse_fvg_down": return Ind.Gaps(s, F(1), 7);
+                case "bull_ob_top": return Ind.Blocks(s, N(1), N(2), 0); case "bull_ob_bottom": return Ind.Blocks(s, N(1), N(2), 1); case "bear_ob_top": return Ind.Blocks(s, N(1), N(2), 2); case "bear_ob_bottom": return Ind.Blocks(s, N(1), N(2), 3);
+                case "value_when": return Ind.ValueWhen(A(1), A(2)); case "lowest_since": return Ind.Since(A(1), A(2), -1); case "highest_since": return Ind.Since(A(1), A(2), 1); case "first_since": return Ind.FirstSince(A(1), A(2)); case "next_up": return Ind.NextLevel(s, A(1), A(2), 1); case "next_down": return Ind.NextLevel(s, A(1), A(2), -1);
+                case "line": return Ind.Drawn(s, F(1), F(2), F(3), F(4), F(5)); case "level": return Ind.Drawn(s, F(1), F(2), F(1), F(2), 0); case "after": return Ind.After(s, F(1)); case "avwap": return Ind.Avwap(s, F(1));
                 default: throw new FormatException("This strategy uses \"" + p[2] + "\", which needs a newer Trading Pro robot. Download it again.");
             }
         }

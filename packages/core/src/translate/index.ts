@@ -3,6 +3,11 @@
  * and reports what it assumed and what it could not read rather than guessing silently.
  */
 import { compile } from "../lang/compile";
+import type { Timeframe } from "../types";
+import { NAMED, type DrawnName, type Named } from "./names";
+export type { DrawnName } from "./names";
+import { smart } from "./smart";
+export { isSmart } from "./smart";
 
 export interface Translation {
   script: string;
@@ -11,10 +16,12 @@ export interface Translation {
   /** Phrases that did not make it into the rules. */
   unread: string[];
   by: "rules" | "ai";
+  /** The chart these rules have to run on, when the description decides it. */
+  tf?: Timeframe;
 }
 
 /** A condition and its mirror image for the other side. */
-interface Cond { text: string; mirror: string }
+interface Cond { text: string; mirror: string; /** The words it was read from, when its own text says too little to find them again. */ from?: string }
 type SideKey = "long" | "short" | "both";
 
 const TF = String.raw`(?:\s+(?:on|of)\s+(?:the\s+)?(\d+)[\s-]?(m|min|minute|h|hr|hour|d|day|daily)s?\b(?:\s+(?:chart|timeframe))?)?`;
@@ -36,7 +43,10 @@ function plainer(text: string): string {
   return s.replace(/\b(buys?|longs?|sells?|shorts?)\b|\b(cross(?:es)?)\s+(?!above|below|over\b|under\b|back|up|down|of\b|through|when|and\b)(?=(?:the\s+|its\s+|an?\s+)?(?:\d|ema|sma|wma|ma\b|moving|vwap|signal|zero|price|yesterday|previous))/gi, (m, w: string | undefined, c: string | undefined) => { if (w) { side = /^(b|l)/i.test(w) ? "above" : "below"; return m; } return side ? `${c} ${side} ` : m; });
 }
 
-export function translate(typed: string): Translation {
+/** `drawn` are the drawings on the chart, so that "buy when price breaks my trend line" means that very line. */
+export const translate = (typed: string, drawn: DrawnName[] = []): Translation => smart(typed, (t) => plain(t, drawn)) ?? plain(typed, drawn);
+
+function plain(typed: string, drawn: DrawnName[] = []): Translation {
   const input = plainer(typed);
   const assumptions: string[] = [], unread: string[] = [], rules: string[] = [], filters: string[] = [];
   const lets = new Map<string, string>();
@@ -66,7 +76,7 @@ export function translate(typed: string): Translation {
   const Q = String.raw`(\d+(?:\.\d+)?)\s*(?:x\s*|times\s+(?:the\s+)?)?\s*(atrs?\b|%|percent\b|r\b)`;
 
   // --- Trade management ---
-  let stop = "", target = "";
+  let stop = "", target = "", stopAt: [string, string] | null = null, targetAt: [string, string] | null = null;
   const share = (w: string) => (/half/i.test(w) ? "50" : /third/i.test(w) ? "33" : /quarter/i.test(w) ? "25" : /\d+(?:\.\d+)?/.exec(w)![0]);
   const PART = String.raw`(?:an?\s+|one\s+)?(half|third|quarter|\d+(?:\.\d+)?\s*(?:%|percent))`, POS = String.raw`(?:\s+(?:of\s+)?(?:the\s+|my\s+)?(?:position|trade|size|profits?))?`;
   take(new RegExp(String.raw`(?:take|close|sell|bank|scale out(?: of)?|scale off)\s+(?:off\s+)?${PART}${POS}(?:\s+(?:off|out))?${POS}\s+(?:at|when\s+(?:it\s+)?(?:reaches|hits))\s+\+?(\d+(?:\.\d+)?)\s*r\b`, "gi"), (m) => rules.push(`take ${share(m[1])}% at ${m[2]}R`));
@@ -153,6 +163,52 @@ export function translate(typed: string): Translation {
   });
   const P = String.raw`[\s-]*(?:period|day|bar)?[\s-]*`;
 
+  // --- Indicators and drawings by name
+  if (/mich(?:ae|ea)l/i.test(text)) text = text.replace(/\b(?:the|these|those)\s+bands\b/gi, "michaels bands");
+  const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s*"), kinds = drawn.map((d) => d.label.replace(/\s*\d+$/, "").toLowerCase());
+  const mine = drawn.map((d, k): Named => ({ re: `(?:my\\s+|the\\s+)?(?:drawn\\s+)?${esc(d.label.toLowerCase())}${kinds.filter((x) => x === kinds[k]).length === 1 ? `|(?:my\\s+|the\\s+)?(?:drawn\\s+)?${esc(kinds[k])}(?!\\s*\\d)` : ""}`, n: 0, text: () => { for (const l of d.def.split("\n")) { const [a, ...b] = l.split(" = "); use(a.trim(), b.join(" = ")); } return d.name; }, ...(d.edges && { edges: d.edges }) }));
+  const PRICE = String.raw`(?:(?:the\s+)?(?:price|close|candle|market|it)\s+)?`, wide = (e: [string, string] | undefined, n: number) => e?.map((x) => x.replace("#", String(n))) as [string, string] | undefined;
+  // One line against another: "the 21 hma crosses above the 55 hma", "price line" names on both sides.
+  const LINES: Named[] = [...mine, ...NAMED.filter((x) => x.mid === undefined), { re: "(?:ema|exponential\\s+moving\\s+average)", n: 20, text: (n) => `ema(close, ${n})` }, { re: "(?:sma|simple\\s+moving\\s+average)", n: 20, text: (n) => `sma(close, ${n})` }, { re: "vwap", n: 0, text: () => "vwap()" }];
+  const there = LINES.filter((x) => new RegExp(`(?:^|[^\\w])(?:${x.re})(?![\\w])`, "i").test(text));
+  for (const x of there) for (const y of there) {
+    if (![x, y].some((z) => NAMED.includes(z) || mine.includes(z))) continue;
+    const NAME = (z: Named) => String.raw`(?:the\s+|its\s+|an?\s+|my\s+)?(?:(\d+)[\s-]*(?:period|bar|day)?\s+)?(?:${z.re})(?!\w)(?:\s*\(?(\d+)\)?(?!\s*[%\d]|\.\d|\s*(?:r|atr)\b))?${TF}`;
+    take(new RegExp(String.raw`${NAME(x)}\s*${REL}${NAME(y)}`, "gi"), (m) => { const val = (z: Named, i: number) => { const t = z.text(z.n ? Number(m[i] ?? m[i + 1] ?? z.n) : 0), on = tfOf(m[i + 2], m[i + 3]); return on ? `(${t})${on}` : t; }; mark(m.index, { ...rel(val(x, 1), !!m[5], dir(m[6]), val(y, 7)), from: m[0].trim().toLowerCase() }); });
+  }
+  for (const x of [...mine, ...NAMED]) {
+    if (!new RegExp(`(?:^|[^\\w])(?:${x.re})(?![\\w])`, "i").test(text)) continue;
+    // "20 hull ma" and "hull ma 20" both carry the setting. "cci above 100" does not.
+    const NAME = String.raw`(?:the\s+|its\s+|an?\s+|my\s+)?(?:(\d+)[\s-]*(?:period|bar|day)?\s+)?(?:${x.re})(?!\w)(?:\s*\(?(\d+)\)?(?!\s*[%\d]|\.\d|\s*(?:r|atr)\b))?${TF}`;
+    const len = (m: RegExpExecArray, i: number) => (x.n ? Number(m[i] ?? m[i + 1] ?? x.n) : 0), onTf = (m: RegExpExecArray, i: number) => tfOf(m[i + 2], m[i + 3]);
+    const say = (m: RegExpExecArray, c: Cond) => mark(m.index, { ...c, from: m[0].trim().toLowerCase() });
+    const v = (n: number, on: string) => { const t = x.text(n); return on ? `(${t})${on}` : t; };
+    const edge = (n: number, on: string): [string, string] => { x.text(n); const e = wide(x.edges, n); return e ? (on ? [`${e[0]}${on}`, `${e[1]}${on}`] : e) : [v(n, on), v(n, on)]; };
+    if (x.mid === undefined) {
+      // A stop or target that sits at the line.
+      take(new RegExp(String.raw`(?:with\s+)?(?:an?\s+|the\s+|my\s+)?(stop(?:[\s-]?loss)?|sl|target|tp|take[\s-]?profit)\s+(?:is\s+|goes\s+|set\s+|placed\s+|just\s+)*(at|below|under|above|beyond|behind|on)\s+${NAME}`, "gi"), (m) => { const [a, b] = edge(len(m, 3), onTf(m, 3)); if (/^(?:s)/i.test(m[1])) { stop = "AT"; const pad = /^(?:at|on)$/i.test(m[2]) ? "" : " * 1"; stopAt = pad ? [`${b} - 0.1 * ${atr()}`, `${a} + 0.1 * ${atr()}`] : [b, a]; if (pad) assumptions.push("\"Below\" or \"beyond\" a line means a tenth of the average range past it"); } else targetAt = [a, b]; });
+      // The indicator is described as below or above price.
+      take(new RegExp(String.raw`${NAME}\s+(?:is\s+|are\s+)?(flips?\s+|turns?\s+|moves?\s+|goes\s+|switches\s+)?(?:to\s+)?(below|under|above|over)\s+(?:the\s+)?(?:price|candles?|bars?)\b`, "gi"), (m) => { const [a, b] = edge(len(m, 1), onTf(m, 1)), up = /below|under/i.test(m[6]); say(m, up ? rel("close", !!m[5], true, a, b) : rel("close", !!m[5], false, b, a)); });
+      take(new RegExp(String.raw`${NAME}\s+(?:breakouts?|breaks?)\b`, "gi"), (m) => { const [a, b] = edge(len(m, 1), onTf(m, 1)); say(m, rel("close", true, true, a, b)); });
+    }
+    // Turns green, flips bullish, is up.
+    if (x.way) take(new RegExp(String.raw`${NAME}\s+(?:is\s+|are\s+|turns?\s+|flips?\s+|goes\s+|go\s+|to\s+|cross(?:es)?\s+)+(green|bullish|up|long|red|bearish|down|short)\b`, "gi"), (m) => { const on = onTf(m, 1), w = on ? `(${x.way})${on}` : x.way!; say(m, rel(w, /turn|flip|\bgo|cross/i.test(m[0]), /green|bull|up|long/i.test(m[5]), "0")); });
+    if (x.mid !== undefined) {
+      const m2 = (t: number) => String(2 * x.mid! - t);
+      take(new RegExp(String.raw`${NAME}\s*${REL}(-?\d+(?:\.\d+)?|zero)\b(?!\s*(?:ema|sma|ma|period|bar))`, "gi"), (m) => { const t = /zero/i.test(m[7]) ? 0 : Number(m[7]); say(m, rel(v(len(m, 1), onTf(m, 1)), !!m[5], dir(m[6]), String(t), m2(t))); });
+      if (x.low !== undefined) take(new RegExp(String.raw`${NAME}\s+(?:is\s+|goes\s+|gets\s+)?(oversold|overbought)`, "gi"), (m) => { const up = /bought/i.test(m[5]); assumptions.push(`Oversold and overbought mean below ${x.low} and above ${x.high} here`); say(m, rel(v(len(m, 1), onTf(m, 1)), false, up, String(up ? x.high : x.low), String(up ? x.low : x.high))); });
+      take(new RegExp(String.raw`${NAME}\s+(?:is\s+)?(?:(?:cross(?:es)?|goes|go|turns?)\s+)?(?:its\s+)?(up|down|positive|negative|bullish|bearish|above\s+(?:its\s+|the\s+)?signal(?:\s+line)?|below\s+(?:its\s+|the\s+)?signal(?:\s+line)?)\b`, "gi"), (m) => { const n = len(m, 1), up = /up|pos|bull|above/i.test(m[5]); say(m, rel(v(n, onTf(m, 1)), /cross|turn|goes?\b/i.test(m[0]), up, x.pair ? (onTf(m, 1) ? `(${x.pair.replace("#", String(n))})${onTf(m, 1)}` : x.pair.replace("#", String(n))) : String(x.mid))); });
+      continue;
+    }
+    // Price touching a line and turning away from it.
+    take(new RegExp(String.raw`${PRICE}(?:bounc\w+|reject\w*|respects?|turns?\s+at|taps?|touch\w*|retests?|holds?)(?:\s+(?:and\s+)?(?:bounc\w+|holds?|rejects?))?\s+(?:off\s+|from\s+|at\s+|on\s+|of\s+)*${NAME}`, "gi"), (m) => { const [a, b] = edge(len(m, 1), onTf(m, 1)); say(m, { text: `low <= ${a} and close > ${b}`, mirror: `high >= ${b} and close < ${a}` }); });
+    take(new RegExp(String.raw`(?:${PRICE}(?:is\s+)?)(?:at|near)\s+${NAME}`, "gi"), (m) => { const [a, b] = edge(len(m, 1), onTf(m, 1)); say(m, { text: `low <= ${a} and close > ${b}`, mirror: `high >= ${b} and close < ${a}` }); });
+    take(new RegExp(String.raw`${PRICE}(?:is\s+)?(?:inside|within|in)\s+${NAME}`, "gi"), (m) => { const [a, b] = edge(len(m, 1), onTf(m, 1)), t = `close < ${a} and close > ${b}`; if (a !== b) say(m, { text: t, mirror: t }); });
+    take(new RegExp(String.raw`${PRICE}${REL}${NAME}`, "gi"), (m) => { const [a, b] = edge(len(m, 3), onTf(m, 3)), up = dir(m[2]), hit = !!m[1] || /\bbreaks?\b|\bcloses?\b/i.test(m[0]); say(m, up ? rel("close", hit, true, a, b) : rel("close", hit, false, b, a)); });
+    // "Breaks my trend line" without a direction: up for a buy, down for a sell.
+    take(new RegExp(String.raw`${PRICE}(?:breaks?(?:\s*out)?(?:\s+(?:of|through))?|breakouts?\s+(?:of|from))\s+${NAME}`, "gi"), (m) => { const [a, b] = edge(len(m, 1), onTf(m, 1)); say(m, rel("close", true, true, a, b)); });
+  }
+
   take(new RegExp(String.raw`(?:the\s+)?(?:fast\s+)?(\d+)${P}${MA}?\s*${REL}(?:slow\s+)?(\d+)${P}${MA}${TF}`, "gi"), (m) => {
     const on = tfOf(m[7], m[8]), k = m[2] ?? m[6];
     mark(m.index, rel(ma(k, m[1], on), !!m[3], dir(m[4]), ma(m[6], m[5], on)));
@@ -216,13 +272,15 @@ export function translate(typed: string): Translation {
     mark(m.index, bear ? { text: down, mirror: up } : { text: up, mirror: down });
   });
 
+  if (conds.some((x) => /auto_(support|resistance)/.test(x.c.text)) || /auto_/.test([...(stopAt ?? []), ...(targetAt ?? [])].join())) assumptions.push("Support and resistance are lines through the last two swing lows and highs, redrawn as new ones form. Draw your own on the chart to use exactly that one");
+
   // --- Which side does each condition belong to? Read the words in front of it. ---
   const both = /\b(vice versa|opposite|mirror(?:ed)?|reverse for|both (?:ways|directions|sides)|longs? and shorts?|buy and sell|long or short)\b/i.test(input) || (isRange && !/\blong only\b|\bonly long/i.test(input));
   const exits: { side: SideKey; c: Cond }[] = [], sides = { long: [] as Cond[], short: [] as Cond[], both: [] as Cond[] };
   // `take` rewrites the text as it goes, so positions are recovered from the original wording.
   const src = input.toLowerCase();
   const words = [...src.matchAll(/\b(exit(?:\s+(?:the\s+)?(?:longs?|shorts?))?|close\s+(?:the\s+)?(?:longs?|shorts?|trade|position)|buy|longs?|shorts?|sell)\b/g)];
-  const order = conds.map((x) => ({ ...x, at: locate(src, x.c.text) }));
+  const order = conds.map((x) => ({ ...x, at: x.c.from ? src.indexOf(x.c.from) : locate(src, x.c.text) }));
   for (const x of order.sort((a, b) => a.at - b.at)) {
     const w = words.filter((k) => k.index <= x.at).at(-1)?.[0] ?? (words[0]?.[0] || "");
     if (/^(exit|close)/.test(w)) exits.push({ side: /short/.test(w) ? "short" : /long/.test(w) ? "long" : "both", c: x.c });
@@ -250,7 +308,7 @@ export function translate(typed: string): Translation {
   }
   if (!stop) { stop = `2 * ${atr()}`; assumptions.push("No stop was described, so it is set to 2 x ATR(14)"); }
   if (!risk) assumptions.push("Risk per trade is set to 1% of the account");
-  if (!target && !rules.some((r) => r.startsWith("trail")) && !exits.length) assumptions.push("No target was described: trades run until the stop, and replay shows how far each one went in your favour");
+  if (!target && !targetAt && !rules.some((r) => r.startsWith("trail")) && !exits.length) assumptions.push("No target was described: trades run until the stop, and replay shows how far each one went in your favour");
 
   // Whatever is left and carries meaning was not understood.
   for (const part of text.split(/[\u0001,.;]|\band\b|\bthen\b/i)) {
@@ -267,7 +325,7 @@ export function translate(typed: string): Translation {
   const uniq = (c: Cond[]) => [...new Set(c.map((x) => x.text))].join("\n  and ");
   const swing = /^SWING (\d+)/.exec(stop);
   // Drop definitions that only the unused side needed.
-  const body = [uniq(sides.long), uniq(sides.short), ...exits.flatMap((e) => [e.c.text, ...(e.side === "both" ? [e.c.mirror] : [])]), stop, target, ...rules].join(" ");
+  const body = [uniq(sides.long), uniq(sides.short), ...exits.flatMap((e) => [e.c.text, ...(e.side === "both" ? [e.c.mirror] : [])]), stop, target, ...(stopAt ?? []), ...(targetAt ?? []), ...rules].join(" ");
   for (const k of [...lets.keys()]) if (!new RegExp(`\\b${k}\\b`).test(body)) lets.delete(k);
   const out: string[] = [`strategy "${name}"`, ""];
   if (lets.size) { const w = Math.max(...[...lets.keys()].map((k) => k.length)); for (const [k, v] of lets) out.push(`${k.padEnd(w)} = ${v}`); out.push(""); }
@@ -282,8 +340,10 @@ export function translate(typed: string): Translation {
   if (swing) {
     if (sides.long.length) out.push(`stop long at lowest(low, ${swing[1]})`);
     if (sides.short.length) out.push(`stop short at highest(high, ${swing[1]})`);
-  } else out.push(`stop ${stop}`);
+  } else if (stopAt) { if (sides.long.length) out.push(`stop long at ${stopAt[0]}`); if (sides.short.length) out.push(`stop short at ${stopAt[1]}`); }
+  else out.push(`stop ${stop}`);
   if (target) out.push(`target ${target}`);
+  else if (targetAt) { if (sides.long.length) out.push(`target long at ${targetAt[0]}`); if (sides.short.length) out.push(`target short at ${targetAt[1]}`); }
   out.push(...rules, "", ...filters, `risk ${risk || 1}%`);
   const script = out.join("\n").replace(/\n{3,}/g, "\n\n") + "\n";
   const check = compile(script);
@@ -334,6 +394,7 @@ function title(cs: Cond[], lets: Map<string, string>, isRange: boolean): string 
   const m = /(ema|sma|wma)(\d+)\w* crosses (?:above|below) [a-z]+(\d+)/.exec(t);
   if (m) return `${m[1].toUpperCase()} ${m[2]}/${m[3]} cross`;
   if (/recent_/.test(k)) return "Channel breakout";
+  if (/michaels_/.test(k)) return "Michael's Bands";
   if (/band_/.test(k)) return "Bollinger band reversal";
   if (/macd/.test(k)) return "MACD momentum";
   if (/supertrend/.test(t)) return "Supertrend";

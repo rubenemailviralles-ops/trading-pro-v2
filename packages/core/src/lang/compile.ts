@@ -4,7 +4,8 @@ import { inSession, inWindow, minuteOfDay, zoneOffset } from "../time";
 import { tfToMs, type BarSeries } from "../types";
 import { resample } from "../indicators";
 import { show, walk, type Distance, type Expr, type LegRule, type ScriptError, type StrategyAst } from "./ast";
-import { FUNCTIONS, SOURCES, type Scale, type Val } from "./functions";
+import { unfold } from "./expand";
+import { DRAWN, FUNCTIONS, SOURCES, type Scale, type Val } from "./functions";
 import { parse, scaleOf } from "./parser";
 
 export type DistRule =
@@ -59,7 +60,7 @@ class Evaluator {
   private store: Store;
   private keys = new WeakMap<Expr, string>();
   private htf = new Map<string, { ev: Evaluator; index: Int32Array }>();
-  constructor(private s: BarSeries, private lets: Map<string, Expr>, private barMs = tfToMs(s.tf)) { this.store = storeOf(s); }
+  constructor(private s: BarSeries, private lets: Map<string, Expr>, private barMs = tfToMs(s.tf), store?: Store) { this.store = store ?? storeOf(s); }
 
   /** Cache key with the script's own names expanded, so it means the same thing in any script. */
   private key(e: Expr): string {
@@ -124,12 +125,17 @@ class Evaluator {
         return out;
       }
       case "call": {
-        const def = FUNCTIONS[e.fn];
+        const def = FUNCTIONS[e.fn], inside = unfold(e);
+        if (inside) {
+          // The steps in between are only needed here, so they don't push finished indicators out of the store.
+          const vals = new Map<string, Val>(); e.args.forEach((a, i) => { if (def.args[i] === "src" || def.args[i] === "cond") vals.set(this.key(a), this.val(a)); });
+          return new Evaluator(s, this.lets, this.barMs, { ...this.store, vals }).val(inside);
+        }
         const args = e.args.map((a, i) => {
           const kind = def.args[i];
           return kind === "src" || kind === "cond" ? this.arr(a) : a.k === "num" ? a.v : a.k === "name" ? a.name : NaN;
         });
-        return def.run(s, args);
+        return def.run!(s, args);
       }
       case "bin": return this.bin(e);
     }
@@ -235,10 +241,13 @@ export function compile(source: string): CompileResult {
             case "on": return need(e.e, tfToMs(e.tf));
             case "bin": return Math.max(need(e.l, ms), need(e.r, ms)) + 1;
             case "call": {
-              const d = FUNCTIONS[e.fn];
+              const d = FUNCTIONS[e.fn], inside = unfold(e);
+              if (inside) return need(inside, ms);
+              if (e.fn === "avwap") return Math.max(0, (Date.now() - (e.args[0] as { v: number }).v) / base) + 50;
+              if (e.fn === "same_time_avg") return ((e.args[1] as { v: number }).v + 5) * 86_400_000 / base * 1.5 + need(e.args[0], ms);
               // Recursive averages keep a fading memory; 8 lengths leaves well under 0.1% for EMA and Wilder alike.
-              const len = d.args.reduce((a, k, i) => (k === "len" ? a + (e.args[i] as { v: number }).v : a), 0) * 8;
-              const day = /day|vwap|range_/.test(e.fn) ? (5 * 86_400_000) / ms : 0;
+              const lens = d.args.flatMap((k, i) => (k === "len" ? [(e.args[i] as { v: number }).v] : [])), len = d.mem ? d.mem(lens) : lens.reduce((a, v) => a + v, 0) * 8;
+              const day = /day|^vwap|range_/.test(e.fn) ? (5 * 86_400_000) / ms : 0;
               const inner = e.args.reduce((a, x, i) => (d.args[i] === "src" || d.args[i] === "cond" ? Math.max(a, need(x, ms)) : a), 0);
               return ((len + day) * ms) / base + inner;
             }
@@ -286,6 +295,16 @@ export function compile(source: string): CompileResult {
       plot(s) { const ev = evaluator(s); return plots.map((def) => ({ def, values: ev.arr(def.e) })); },
     },
   };
+}
+
+/** True when the rules use points someone drew. Those belong to one market, so they mean nothing on another. */
+export function usesDrawings(ast: StrategyAst): boolean {
+  let hit = false; const see = (e?: Expr) => { if (e) walk(e, (x) => { if (x.k === "call" && DRAWN.has(x.fn)) hit = true; }); }, dist = (d?: Distance) => { if (d?.k === "price") see(d.e); if (d?.k === "level") { see(d.long); see(d.short); } };
+  const used = new Set<string>(), lets = new Map(ast.lets.map((l) => [l.name, l.e])), names = (e?: Expr) => { if (e) walk(e, (x) => { if (x.k === "name" && lets.has(x.name) && !used.has(x.name)) { used.add(x.name); names(lets.get(x.name)); } }); };
+  for (const e of [ast.long, ast.short, ast.exitLong, ast.exitShort]) { see(e); names(e); }
+  for (const d of [ast.stop, ast.target, ast.trail?.dist]) { dist(d); if (d?.k === "price") names(d.e); if (d?.k === "level") { names(d.long); names(d.short); } }
+  for (const n of used) see(lets.get(n));
+  return hit;
 }
 
 /** Names used by an expression, for documentation views. */

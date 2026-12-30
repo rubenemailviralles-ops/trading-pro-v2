@@ -297,6 +297,356 @@ void Prev(const double &x[], int n, int back, double &out[]) { Blank(out, n); fo
 void Neg(const double &x[], int n, double &out[]) { Blank(out, n); for(int i = 0; i < n; i++) if(Ok(x[i])) out[i] = -x[i]; }
 void Not(const double &x[], int n, double &out[]) { ArrayResize(out, n); for(int i = 0; i < n; i++) out[i] = x[i] == 1 ? 0 : 1; }
 void Mean(const Series &s, bool close, double &out[]) { ArrayResize(out, s.n); for(int i = 0; i < s.n; i++) out[i] = close ? (s.h[i] + s.l[i] + s.c[i]) / 3 : (s.h[i] + s.l[i]) / 2; }
+//--- More building blocks
+void Iff(const double &c[], const double &a[], const double &b[], int n, double &out[]) { ArrayResize(out, n); for(int i = 0; i < n; i++) out[i] = c[i] == 1 ? a[i] : b[i]; }
+void Cum(const double &x[], int n, double &out[]) { Blank(out, n); double sum = 0; for(int i = FirstOk(x, n); i < n; i++) { if(Ok(x[i])) sum += x[i]; out[i] = sum; } }
+void DaySum(const Series &s, const double &x[], double &out[])
+  {
+   ArrayResize(out, s.n);
+   long day = -1;
+   double sum = 0;
+   for(int i = 0; i < s.n; i++) { long d = FloorDiv(s.t[i], DAY_S); if(d != day) { day = d; sum = 0; } if(Ok(x[i])) sum += x[i]; out[i] = sum; }
+  }
+// which: 0 square root, 1 logarithm, 2 exponential, 3 arc tangent
+void Curve(const double &x[], int n, int which, double &out[])
+  {
+   Blank(out, n);
+   for(int i = 0; i < n; i++)
+     {
+      if(!Ok(x[i])) continue;
+      if(which == 0 && x[i] >= 0) out[i] = MathSqrt(x[i]);
+      if(which == 1 && x[i] > 0) out[i] = MathLog(x[i]);
+      if(which == 2) out[i] = MathExp(x[i]);
+      if(which == 3) out[i] = MathArctan(x[i]);
+     }
+  }
+void BarNumber(int n, double &out[]) { ArrayResize(out, n); for(int i = 0; i < n; i++) out[i] = i; }
+void MeanDev(const double &x[], int n, int len, double &out[])
+  {
+   Blank(out, n);
+   for(int i = FirstOk(x, n) + len - 1; i < n; i++)
+     {
+      double m = 0, d = 0;
+      for(int k = i - len + 1; k <= i; k++) m += x[k];
+      m /= len;
+      for(int k = i - len + 1; k <= i; k++) d += MathAbs(x[k] - m);
+      out[i] = d / len;
+     }
+  }
+void LinReg(const double &x[], int n, int len, int back, double &out[])
+  {
+   Blank(out, n);
+   double mx = (len - 1) / 2.0, sxx = (double)len * ((double)len * len - 1) / 12.0;
+   for(int i = FirstOk(x, n) + len - 1; i < n; i++)
+     {
+      double my = 0, sxy = 0;
+      for(int k = 0; k < len; k++) my += x[i - len + 1 + k];
+      my /= len;
+      for(int k = 0; k < len; k++) sxy += (k - mx) * (x[i - len + 1 + k] - my);
+      out[i] = my + (sxx > 0 ? sxy / sxx : 0.0) * (len - 1 - back - mx);
+     }
+  }
+void Correl(const double &x[], const double &y[], int n, int len, double &out[])
+  {
+   Blank(out, n);
+   for(int i = MathMax(FirstOk(x, n), FirstOk(y, n)) + len - 1; i < n; i++)
+     {
+      double mx = 0, my = 0, a = 0, b = 0, c = 0;
+      for(int k = i - len + 1; k <= i; k++) { mx += x[k]; my += y[k]; }
+      mx /= len;
+      my /= len;
+      for(int k = i - len + 1; k <= i; k++) { double p = x[k] - mx, q = y[k] - my; a += p * q; b += p * p; c += q * q; }
+      if(b > 0 && c > 0) out[i] = a / MathSqrt(b * c);
+     }
+  }
+void PercentRank(const double &x[], int n, int len, double &out[])
+  {
+   Blank(out, n);
+   for(int i = FirstOk(x, n) + len; i < n; i++) { int c = 0; for(int k = 1; k <= len; k++) if(x[i - k] <= x[i]) c++; out[i] = (double)c / len * 100; }
+  }
+void Percentile(const double &x[], int n, int len, double pct, double &out[])
+  {
+   Blank(out, n);
+   int want = (int)MathMin(len, MathMax(1, (int)MathCeil(pct / 100 * len)));
+   for(int i = FirstOk(x, n) + len - 1; i < n; i++)
+      for(int k = i - len + 1; k <= i; k++)
+        {
+         int less = 0, same = 0;
+         for(int j = i - len + 1; j <= i; j++) { if(x[j] < x[k]) less++; else if(x[j] == x[k]) same++; }
+         if(less < want && want <= less + same) { out[i] = x[k]; break; }
+        }
+  }
+void UpDown(const double &x[], int n, double &out[])
+  {
+   Blank(out, n);
+   int r = 0, s = FirstOk(x, n);
+   for(int i = s; i < n; i++)
+     {
+      if(i == s || x[i] == x[i - 1]) r = 0;
+      else if(x[i] > x[i - 1]) r = r <= 0 ? 1 : r + 1;
+      else r = r >= 0 ? -1 : r - 1;
+      out[i] = r;
+     }
+  }
+void Age(const double &x[], int n, int len, int sign, double &out[])
+  {
+   double e[];
+   Extreme(x, n, len, sign, e);
+   Blank(out, n);
+   for(int i = 0; i < n; i++) { if(!Ok(e[i])) continue; int k = 0; while(x[i - k] != e[i]) k++; out[i] = k; }
+  }
+void SameTime(const Series &s, const double &x[], int days, double &out[])
+  {
+   int last[], before[];
+   ArrayResize(last, 1440);
+   ArrayResize(before, s.n);
+   for(int k = 0; k < 1440; k++) last[k] = -1;
+   Blank(out, s.n);
+   for(int i = 0; i < s.n; i++)
+     {
+      int m = (int)((s.t[i] - FloorDiv(s.t[i], DAY_S) * DAY_S) / 60), got = 0;
+      double sum = 0;
+      before[i] = last[m];
+      last[m] = i;
+      for(int j = before[i]; j >= 0 && got < days; j = before[j]) { sum += x[j]; got++; }
+      if(got == days) out[i] = sum / days;
+     }
+  }
+// kind: 0 Arnaud Legoux, 1 Hamming
+void Weighted(const double &x[], int n, int len, int kind, double offset, double sigma, double &out[])
+  {
+   Blank(out, n);
+   double w[];
+   ArrayResize(w, len);
+   double all = 0, m = offset * (len - 1), q = len / sigma;
+   for(int k = 0; k < len; k++) { w[k] = kind == 0 ? MathExp(-(k - m) * (k - m) / (2 * q * q)) : (len == 1 ? 1.0 : 0.54 - 0.46 * MathCos(2 * 3.14159265358979323846 * k / (len - 1))); all += w[k]; }
+   for(int i = FirstOk(x, n) + len - 1; i < n; i++) { double s = 0; for(int k = 0; k < len; k++) s += x[i - len + 1 + k] * w[k]; out[i] = s / all; }
+  }
+void Rci(const double &x[], int n, int len, double &out[])
+  {
+   Blank(out, n);
+   for(int i = FirstOk(x, n) + len - 1; i < n; i++)
+     {
+      double d2 = 0;
+      for(int k = 0; k < len; k++)
+        {
+         int above = 0, same = 0;
+         for(int j = 0; j < len; j++) { if(x[i - j] > x[i - k]) above++; else if(x[i - j] == x[i - k]) same++; }
+         double d = k - (above + (same - 1) / 2.0);
+         d2 += d * d;
+        }
+      out[i] = len > 1 ? 100 * (1 - 6 * d2 / ((double)len * ((double)len * len - 1))) : 0.0;
+     }
+  }
+void Kama(const double &x[], int n, int len, int fast, int slow, double &out[])
+  {
+   Blank(out, n);
+   double f = 2.0 / (fast + 1), s = 2.0 / (slow + 1), prev = NA;
+   for(int i = FirstOk(x, n) + len; i < n; i++)
+     {
+      double v = 0;
+      for(int k = i - len + 1; k <= i; k++) v += MathAbs(x[k] - x[k - 1]);
+      double er = v > 0 ? MathAbs(x[i] - x[i - len]) / v : 0.0, a = (er * (f - s) + s) * (er * (f - s) + s);
+      if(!Ok(prev)) prev = x[i];
+      prev = a * x[i] + (1 - a) * prev;
+      out[i] = prev;
+     }
+  }
+void McGinley(const double &x[], int n, int len, double &out[])
+  {
+   double e[];
+   double p = NA;
+   Ema(x, n, len, e);
+   Blank(out, n);
+   for(int i = 0; i < n; i++) { if(!Ok(e[i])) continue; if(Ok(p)) { double q = x[i] / p; p = p + (x[i] - p) / (len * q * q * q * q); } else p = e[i]; out[i] = p; }
+  }
+void Fisher(const Series &s, int len, double &out[])
+  {
+   double m[], hi[], lo[];
+   double v = 0, f = 0;
+   Mean(s, false, m);
+   Highest(m, s.n, len, hi);
+   Lowest(m, s.n, len, lo);
+   Blank(out, s.n);
+   for(int i = len - 1; i < s.n; i++)
+     {
+      double w = hi[i] - lo[i];
+      v = 0.66 * ((w != 0 ? (m[i] - lo[i]) / w : 0.5) - 0.5) + 0.67 * v;
+      v = v > 0.99 ? 0.999 : v < -0.99 ? -0.999 : v;
+      f = 0.5 * MathLog((1 + v) / (1 - v)) + 0.5 * f;
+      out[i] = f;
+     }
+  }
+void Psar(const Series &s, double start, double step, double most, double &out[])
+  {
+   Blank(out, s.n);
+   if(s.n < 2) return;
+   bool up = s.c[1] > s.c[0];
+   double ep = up ? s.h[1] : s.l[1], sar = up ? s.l[0] : s.h[0], af = start;
+   for(int i = 1; i < s.n; i++)
+     {
+      sar += af * (ep - sar);
+      bool turned = i == 1;
+      if(up ? sar > s.l[i] : sar < s.h[i]) { turned = true; up = !up; sar = up ? MathMin(s.l[i], ep) : MathMax(s.h[i], ep); ep = up ? s.h[i] : s.l[i]; af = start; }
+      if(!turned && (up ? s.h[i] > ep : s.l[i] < ep)) { ep = up ? s.h[i] : s.l[i]; af = MathMin(af + step, most); }
+      int j = MathMax(0, i - 2);
+      sar = up ? MathMin(sar, MathMin(s.l[i - 1], s.l[j])) : MathMax(sar, MathMax(s.h[i - 1], s.h[j]));
+      out[i] = sar;
+     }
+  }
+void VolStop(const Series &s, int len, double mult, double &out[])
+  {
+   double a[], r[];
+   Atr(s, len, a);
+   TrueRange(s, r);
+   Blank(out, s.n);
+   bool up = true;
+   double hi = 0, lo = 0, stop = 0;
+   for(int i = 0; i < s.n; i++)
+     {
+      double c = s.c[i], w = Ok(a[i]) ? a[i] * mult : r[i];
+      hi = i > 0 ? MathMax(hi, c) : c;
+      lo = i > 0 ? MathMin(lo, c) : c;
+      stop = i == 0 ? c : up ? MathMax(stop, hi - w) : MathMin(stop, lo + w);
+      bool now = c >= stop;
+      if(now != up) { hi = c; lo = c; stop = now ? c - w : c + w; }
+      up = now;
+      if(Ok(a[i])) out[i] = stop;
+     }
+  }
+bool IsPivot(const double &x[], int p, int left, int right, int sign)
+  {
+   if(p - left < 0 || !Ok(x[p - left])) return false;
+   for(int k = p - left; k < p; k++) if(sign * x[k] > sign * x[p]) return false;
+   for(int k = p + 1; k <= p + right; k++) if(sign * x[k] >= sign * x[p]) return false;
+   return true;
+  }
+void Swing(const double &x[], int n, int left, int right, int sign, double &out[]) { Blank(out, n); double v = NA; for(int i = 0; i < n; i++) { if(i >= right && IsPivot(x, i - right, left, right, sign)) v = x[i - right]; out[i] = v; } }
+void TrendLine(const double &x[], int n, int left, int right, int sign, double &out[])
+  {
+   Blank(out, n);
+   int a = -1, b = -1;
+   for(int i = 0; i < n; i++) { if(i >= right && IsPivot(x, i - right, left, right, sign)) { a = b; b = i - right; } if(a >= 0) out[i] = x[b] + (x[b] - x[a]) / (b - a) * (i - b); }
+  }
+void Diverge(const Series &s, const double &x[], int left, int right, int sign, double &out[])
+  {
+   ArrayResize(out, s.n);
+   int a = -1;
+   for(int i = 0; i < s.n; i++)
+     {
+      out[i] = 0;
+      int b = i - right;
+      if(b < 0 || !IsPivot(x, b, left, right, sign)) continue;
+      if(a >= 0 && b - a >= 5 && b - a <= 60 && (sign > 0 ? s.h[b] > s.h[a] : s.l[b] < s.l[a]) && sign * x[b] < sign * x[a]) out[i] = 1;
+      a = b;
+     }
+  }
+void ZigZag(const Series &s, double dev, int which, double &out[])
+  {
+   Blank(out, s.n);
+   double hi = 0, lo = 0, k = dev / 100;
+   int dir = 0;
+   for(int i = 0; i < s.n; i++)
+     {
+      double h = s.h[i], l = s.l[i];
+      if(i == 0) { hi = h; lo = l; }
+      else if(dir == 0) { hi = MathMax(hi, h); lo = MathMin(lo, l); if(hi >= lo * (1 + k)) dir = h == hi ? 1 : -1; }
+      else if(dir > 0) { if(h > hi) hi = h; else if(l <= hi * (1 - k)) { dir = -1; lo = l; } }
+      else if(l < lo) lo = l;
+      else if(h >= lo * (1 + k)) { dir = 1; hi = h; }
+      if(dir != 0) out[i] = which > 0 ? hi : which < 0 ? lo : (double)dir;
+     }
+  }
+// which: 0/1 bullish gap top and bottom, 2/3 bearish, 4/5 a new one now, 6/7 an inverse gap now
+void Gaps(const Series &s, double least, int which, double &out[])
+  {
+   double a[], r[];
+   Atr(s, 14, a);
+   TrueRange(s, r);
+   Blank(out, s.n);
+   double bt = NA, bb = NA, st = NA, sb = NA;
+   for(int i = 0; i < s.n; i++)
+     {
+      double c = s.c[i];
+      bool up = Ok(st) && c > st, down = Ok(bb) && c < bb, nb = false, ns = false;
+      if(down) { bt = NA; bb = NA; }
+      if(up) { st = NA; sb = NA; }
+      if(i >= 2)
+        {
+         double w = least * (Ok(a[i]) ? a[i] : r[i]);
+         if(s.l[i] - s.h[i - 2] > w) { bt = s.l[i]; bb = s.h[i - 2]; nb = true; }
+         if(s.l[i - 2] - s.h[i] > w) { st = s.l[i - 2]; sb = s.h[i]; ns = true; }
+        }
+      bool e = which == 4 ? nb : which == 5 ? ns : which == 6 ? up : down;
+      out[i] = which == 0 ? bt : which == 1 ? bb : which == 2 ? st : which == 3 ? sb : (e ? 1.0 : 0.0);
+     }
+  }
+void Blocks(const Series &s, int left, int right, int which, double &out[])
+  {
+   double lv[];
+   double top = NA, bottom = NA;
+   bool up = which < 2;
+   if(up) Swing(s.h, s.n, left, right, 1, lv); else Swing(s.l, s.n, left, right, -1, lv);
+   Blank(out, s.n);
+   for(int i = 1; i < s.n; i++)
+     {
+      if(Ok(top) && (up ? s.c[i] < bottom : s.c[i] > top)) { top = NA; bottom = NA; }
+      if(Ok(lv[i]) && Ok(lv[i - 1]) && (up ? s.c[i] > lv[i] && s.c[i - 1] <= lv[i - 1] : s.c[i] < lv[i] && s.c[i - 1] >= lv[i - 1]))
+         for(int k = i - 1; k >= MathMax(0, i - 50); k--)
+            if(up ? s.c[k] < s.o[k] : s.c[k] > s.o[k]) { top = s.h[k]; bottom = s.l[k]; break; }
+      out[i] = which % 2 == 1 ? bottom : top;
+     }
+  }
+void ValueWhen(const double &c[], const double &x[], int n, double &out[]) { Blank(out, n); double v = NA; for(int i = 0; i < n; i++) { if(c[i] == 1) v = x[i]; out[i] = v; } }
+void Since(const double &c[], const double &x[], int n, int sign, double &out[])
+  {
+   Blank(out, n);
+   double v = NA;
+   for(int i = 0; i < n; i++)
+     {
+      if(c[i] == 1 && (i == 0 || c[i - 1] != 1)) v = x[i];
+      else if(Ok(v) && Ok(x[i])) v = sign > 0 ? MathMax(v, x[i]) : MathMin(v, x[i]);
+      out[i] = v;
+     }
+  }
+void FirstSince(const double &start[], const double &c[], int n, double &out[])
+  {
+   ArrayResize(out, n);
+   bool armed = false;
+   for(int i = 0; i < n; i++)
+     {
+      if(start[i] == 1 && (i == 0 || start[i - 1] != 1)) armed = true;
+      out[i] = armed && c[i] == 1 ? 1 : 0;
+      if(out[i] == 1) armed = false;
+     }
+  }
+void NextLevel(const Series &s, const double &a[], const double &b[], int sign, double &out[])
+  {
+   Blank(out, s.n);
+   for(int i = 0; i < s.n; i++)
+     {
+      bool p = Ok(a[i]) && sign * (a[i] - s.c[i]) > 0, q = Ok(b[i]) && sign * (b[i] - s.c[i]) > 0;
+      if(p && q) out[i] = sign > 0 ? MathMin(a[i], b[i]) : MathMax(a[i], b[i]);
+      else if(p) out[i] = a[i];
+      else if(q) out[i] = b[i];
+     }
+  }
+//--- Drawings. Each one counts from its last point on.
+void Drawn(const Series &s, long t1, double p1, long t2, double p2, long from, double &out[])
+  {
+   Blank(out, s.n);
+   long start = MathMax(t1, MathMax(t2, from));
+   double m = t2 == t1 ? 0.0 : (p2 - p1) / (double)(t2 - t1);
+   for(int i = 0; i < s.n; i++) if(s.t[i] >= start) out[i] = p1 + m * (double)(s.t[i] - t1);
+  }
+void After(const Series &s, long from, double &out[]) { ArrayResize(out, s.n); for(int i = 0; i < s.n; i++) out[i] = s.t[i] >= from ? 1 : 0; }
+void AnchoredVwap(const Series &s, long from, double &out[])
+  {
+   Blank(out, s.n);
+   if(s.n == 0 || s.t[0] > from) return;
+   double pv = 0, vol = 0;
+   for(int i = 0; i < s.n; i++) { if(s.t[i] < from) continue; double w = s.v[i] > 0 ? s.v[i] : 0.000000001; pv += (s.h[i] + s.l[i] + s.c[i]) / 3 * w; vol += w; out[i] = pv / vol; }
+  }
 
 // Two-sided operators. A comparison with a missing value is false.
 #define OP_ADD 1

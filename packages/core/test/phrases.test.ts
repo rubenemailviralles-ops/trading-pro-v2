@@ -18,7 +18,7 @@ test.each([
 ])("%s", (text, buy, sell, tp) => { const r = read(text); expect(r).toMatchObject({ buy, sell, tp, unread: [], guess: false }); });
 
 test("what it can't read is always said, even one word", () => {
-  expect(read("Buy an engulfing candle at support, stop 1%, target 2R").unread.join()).toMatch(/support/);
+  expect(read("Buy an engulfing candle at a supply area, stop 1%, target 2R").unread.join()).toMatch(/supply/);
   expect(read("buy when price touches the 0.618 fib, stop 1%").unread.join()).toMatch(/fib/); expect(read("buy when price touches the 0.618 fib, stop 1%").guess).toBe(true);
 });
 test("a side that was asked for is never dropped quietly", () => { expect(read("Buy when RSI crosses above 30, sell whenever I feel like it, stop 1%").unread.join()).toMatch(/sell/); expect(read("Buy when RSI crosses above 30, stop 1%, long only").unread).toEqual([]); });

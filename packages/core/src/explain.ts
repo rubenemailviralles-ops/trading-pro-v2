@@ -1,4 +1,6 @@
 /** The rules said back in plain words, so someone can check that their idea was understood. Built from the rules themselves, never from the original text. */
+import { FUNCTIONS } from "./lang/functions";
+import { isSmart } from "./translate/smart";
 import { clock, show, type Distance, type Expr, type StrategyAst } from "./lang/ast";
 
 export interface Explained { label: string; text: string }
@@ -6,11 +8,27 @@ const OP: Partial<Record<string, string>> = { ">": "is above", "<": "is below", 
 const SES: Record<string, string> = { london: "London", newyork: "New York", asia: "Asia" }, DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const list = (a: string[], word = "and") => (a.length > 1 ? `${a.slice(0, -1).join(", ")} ${word} ${a.at(-1)}` : a[0] ?? "");
 
+/** The name at the start of a function's description. */
+const title = (doc: string) => { const t = doc.split(/[.,:(]/)[0].trim(); return /^[A-Z]{2}|^[A-Z][a-z]+'s|^[A-Z]\w* [%A-Z]/.test(t) ? t : t[0].toLowerCase() + t.slice(1); };
+/** Is this "price is inside the zone", written as two comparisons with its edges? Then one phrase says it. */
+function zoneOf(l: Expr, r: Expr, lets: Map<string, Expr>): string | null {
+  const edge = (x: Expr): string => { let y = x; for (;;) { if (y.k === "name" && lets.has(y.name)) y = lets.get(y.name)!; else if (y.k === "on" || y.k === "prev") y = y.e; else break; } return y.k === "call" ? y.fn : ""; };
+  if (l.k !== "bin" || r.k !== "bin") return null;
+  const m = /^(bull|bear)_(fvg|ob)_/.exec(edge(l.r)), k = /^(bull|bear)_(fvg|ob)_/.exec(edge(r.r)); if (!m || !k || m[0] !== k[0]) return null;
+  let t = l.r; while (t.k === "name" && lets.has(t.name)) t = lets.get(t.name)!;
+  return `price comes back into the ${m[1]}ish ${m[2] === "ob" ? "order block" : "fair value gap"}${t.k === "on" ? ` on the ${t.tf} chart` : ""}`;
+}
+/** Touching a line and closing on the right side of it. */
+function touchOf(l: Expr, r: Expr, w: (e: Expr) => string): string | null {
+  if (l.k !== "bin" || r.k !== "bin" || l.l.k !== "name" || r.l.k !== "name" || r.l.name !== "close") return null;
+  const up = l.op === "<=" && l.l.name === "low" && r.op === ">"; if (!up && !(l.op === ">=" && l.l.name === "high" && r.op === "<")) return null;
+  const a = w(l.r), b = w(r.r); return `price touches ${a} and closes ${a === b ? `back ${up ? "above" : "below"} it` : `${up ? "above" : "below"} ${b}`}`;
+}
 function words(e: Expr, lets: Map<string, Expr>): string {
   const w = (x: Expr) => words(x, lets), n = (x: Expr | undefined, or: string) => (x ? show(x) : or);
   switch (e.k) {
     case "num": return String(e.v);
-    case "name": { const x = lets.get(e.name); return x ? w(x) : e.name === "close" ? "price" : e.name === "volume" ? "volume" : `the bar's ${e.name}`; }
+    case "name": { const x = lets.get(e.name); if (x && /^(long|short)_middle/.test(e.name)) return "the middle of the move (50%)"; return x ? w(x) : e.name === "close" ? "price" : e.name === "volume" ? "volume" : `the bar's ${e.name}`; }
     case "neg": return `minus ${w(e.e)}`;
     case "not": return `not (${w(e.e)})`;
     case "prev": { const x = e.e.k === "name" ? lets.get(e.e.name) ?? e.e : e.e; return x.k === "call" && /^(highest|lowest)$/.test(x.fn) && e.n === 1 ? w(x) : `${w(e.e)} ${e.n === 1 ? "one bar" : `${e.n} bars`} earlier`; }
@@ -19,6 +37,23 @@ function words(e: Expr, lets: Map<string, Expr>): string {
       const o = OP[e.op];
       // Comparisons and logic read as words, arithmetic as a sum.
       if (!o) return `${w(e.l)} ${e.op} ${w(e.r)}`;
+      if (e.op === "and") {
+        const parts: Expr[] = [], split = (x: Expr) => { if (x.k === "bin" && x.op === "and") { split(x.l); split(x.r); } else parts.push(x); }; split(e);
+        const join = (x: Expr) => (x.k === "bin" && x.op === "or" ? `(${w(x)})` : w(x)), out: string[] = []; let joined = false;
+        for (let i = 0; i < parts.length; i++) {
+          const a = parts[i], b = parts[i + 1], pair = b && (zoneOf(a, b, lets) ?? touchOf(a, b, w));
+          if (pair) { out.push(pair); i++; joined = true; }
+          // "The gap formed after the sweep" is part of what the zone is, not a separate condition.
+          else if (!(joined && a.k === "prev" && a.e.k === "call" && a.e.fn === "within")) out.push(join(a));
+        }
+        if (joined) return out.join(" and ");
+      }
+      { const x = e.l.k === "name" ? lets.get(e.l.name) ?? e.l : e.l; if (x.k === "call" && x.fn === "michaels_trend" && show(e.r) === "0") return `Michael's Bands ${/cross/.test(e.op) ? "turn" : "are"} ${/Up|>/.test(e.op) ? "green" : "red"}`; }
+      // Several levels swept in the same way are one list.
+      if (e.op === "or") {
+        const parts: Expr[] = [], split = (x: Expr) => { if (x.k === "bin" && x.op === "or") { split(x.l); split(x.r); } else parts.push(x); }; split(e);
+        const f = parts[0]; if (parts.length > 1 && f.k === "call" && /^sweep_/.test(f.fn) && parts.every((x) => x.k === "call" && x.fn === f.fn)) return `price sweeps ${list(parts.map((x) => w((x as typeof f).args[0])), "or")} and closes back ${f.fn === "sweep_low" ? "above" : "below"} it`;
+      }
       const inner = (x: Expr) => (e.op === "and" && x.k === "bin" && x.op === "or" ? `(${w(x)})` : w(x));
       return `${inner(e.l)} ${o} ${inner(e.r)}`;
     }
@@ -32,8 +67,23 @@ function words(e: Expr, lets: Map<string, Expr>): string {
         case "bb_upper": return "the upper Bollinger band"; case "bb_lower": return "the lower Bollinger band";
         case "vwap": return "VWAP"; case "supertrend": return "the Supertrend line"; case "supertrend_dir": return "Supertrend direction";
         case "prev_day_high": return "yesterday's high"; case "prev_day_low": return "yesterday's low"; case "prev_day_close": return "yesterday's close"; case "day_open": return "today's open";
-        case "range_high": case "range_low": return `the ${e.fn === "range_high" ? "high" : "low"} from ${a[0]?.k === "num" ? clock(a[0].v) : ""} to ${a[1]?.k === "num" ? clock(a[1].v) : ""} ${({ newyork: "New York", london: "London", tokyo: "Tokyo" } as Record<string, string>)[show(a[2] ?? { k: "name", name: "UTC", at: e.at })] ?? "UTC"} time`;
-        default: return show(e);
+        case "range_high": case "range_low": if (show(e).endsWith("(00:00, 07:00, utc)")) return `the Asia ${e.fn.slice(6)}`; if (/08:00, 12:00, (london|newyork)/.test(show(e))) return `the ${show(e).includes("london") ? "London" : "New York"} ${e.fn.slice(6)}`; return `the ${e.fn === "range_high" ? "high" : "low"} from ${a[0]?.k === "num" ? clock(a[0].v) : ""} to ${a[1]?.k === "num" ? clock(a[1].v) : ""} ${({ newyork: "New York", london: "London", tokyo: "Tokyo" } as Record<string, string>)[show(a[2] ?? { k: "name", name: "UTC", at: e.at })] ?? "UTC"} time`;
+        case "bb_mid": return "the middle Bollinger band";
+        case "michaels_fast": case "michaels_slow": case "michaels_top": case "michaels_bottom": return `the ${{ fast: "fast line", slow: "slow line", top: "top", bottom: "bottom" }[e.fn.slice(9)]} of Michael's Bands`;
+        case "michaels_trend": return "the colour of Michael's Bands (1 green, -1 red)";
+        case "swing_high": case "swing_low": return `the last swing ${e.fn.slice(6)}`;
+        case "line": return "the trend line you drew"; case "level": return `the level you drew at ${n(a[1], "")}`; case "avwap": return "the anchored VWAP you placed"; case "after": return `it is after ${show(e).slice(7, -2)}`;
+        case "sweep_low": return `price sweeps ${w(a[0])} and closes back above it`; case "sweep_high": return `price sweeps ${w(a[0])} and closes back below it`;
+        case "bos_up": return "structure breaks upward"; case "bos_down": return "structure breaks downward";
+        case "inverse_fvg_up": return "a bearish fair value gap is closed above (inverse FVG)"; case "inverse_fvg_down": return "a bullish fair value gap is closed below (inverse FVG)";
+        case "new_bull_fvg": return "a bullish fair value gap forms"; case "new_bear_fvg": return "a bearish fair value gap forms";
+        case "in_bull_fvg": return "price comes back into a bullish fair value gap"; case "in_bear_fvg": return "price comes back into a bearish fair value gap"; case "in_bull_ob": return "price comes back into a bullish order block"; case "in_bear_ob": return "price comes back into a bearish order block";
+        case "bull_fvg_top": case "bull_fvg_bottom": case "bear_fvg_top": case "bear_fvg_bottom": case "bull_ob_top": case "bull_ob_bottom": case "bear_ob_top": case "bear_ob_bottom": { const [d, z, p] = e.fn.split("_"); return `the ${p} of the ${d}ish ${z === "ob" ? "order block" : "fair value gap"}`; }
+        case "followed": return `${w(a[0])}, then ${w(a[1])}`; case "first_since": return w(a[1]);
+        case "lowest_since": return "the lowest point since the sweep"; case "highest_since": return "the highest point since the sweep";
+        case "next_up": case "next_down": { const all: string[] = [], flat = (x: Expr) => { if (x.k === "call" && x.fn === e.fn) x.args.forEach(flat); else all.push(w(x)); }; flat(e); return `the nearest ${e.fn === "next_up" ? "above" : "below"} price of ${list([...new Set(all)])}`; }
+        case "within": return `${w(a[0])} in the last ${n(a[1], "")} bars`; case "rising": case "falling": return `${w(a[0])} has been ${e.fn} for ${n(a[1], "1")} ${n(a[1], "1") === "1" ? "bar" : "bars"}`;
+        default: { const d = FUNCTIONS[e.fn], nums = a.filter((x) => x.k === "num").map((x) => show(x)); return `${/^[A-Z]{2}|^[A-Z][a-z]+'s|^[A-Z]\w* [%A-Z]/.test(d.doc) ? "" : "the "}${title(d.doc)}${nums.length ? `(${nums.join(", ")})` : ""}`; }
       }
     }
   }
@@ -51,7 +101,7 @@ function away(d: Distance, lets: Map<string, Expr>, side?: "long" | "short"): st
     case "price": return `${times(d.e)} away`;
     case "pct": return `${d.v}% away`;
     case "r": return `${d.v} times the stop distance`;
-    case "level": { const e = side ? d[side] : undefined; return e ? `at ${words(e, lets)}` : list([d.long && `at ${words(d.long, lets)} for buys`, d.short && `at ${words(d.short, lets)} for sells`].filter((x): x is string => !!x)); }
+    case "level": { const beyond = (e: Expr) => (e.k === "bin" && /[+-]/.test(e.op) && show(e.r) === "0.1 * atr(14)" ? `just beyond ${words(e.l, lets)}` : `at ${words(e, lets)}`), e = side ? d[side] : undefined; return e ? beyond(e) : list([d.long && `${beyond(d.long)} for buys`, d.short && `${beyond(d.short)} for sells`].filter((x): x is string => !!x)); }
   }
 }
 export function explain(a: StrategyAst): Explained[] {
@@ -79,6 +129,8 @@ const COINS: Record<string, string> = { btc: "BTC", bitcoin: "BTC", eth: "ETH", 
 /** The market and chart named in a description, and the text without the chart phrase. Only clear mentions count. */
 export function readMarket(text: string): { coin: string | null; tf: "1m" | "5m" | "15m" | "30m" | "1h" | "4h" | "1d" | null; rest: string } {
   const c = /\b(btc|bitcoin|eth|ethereum|ether|solana|sol|xrp|ripple|bnb|dogecoin|doge|ada|cardano|litecoin|ltc|avax|chainlink)(?:[/-]?usdt?)?\b/i.exec(text);
+  // Told in steps, the timeframes belong to the steps.
+  if (isSmart(text)) return { coin: c ? COINS[c[1].toLowerCase()] ?? null : null, tf: null, rest: text };
   const t = /\b(?:on\s+|using\s+|use\s+|trade\s+)?(?:the\s+|an?\s+)?(?:(\d+)[\s-]?(m|min|mins|minutes?|h|hr|hours?|d|days?)|(hourly|daily))[\s-]*(?:chart|time\s?frame|tf|candles?\s+chart)\b/i.exec(text);
   let tf: string | null = null;
   // "above the 200 EMA on the 4h chart" is about that average, not about the chart being traded.

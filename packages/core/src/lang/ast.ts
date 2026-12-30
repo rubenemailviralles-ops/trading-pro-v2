@@ -59,6 +59,10 @@ const PREC: Record<BinOp, number> = {
 };
 const WORD: Partial<Record<BinOp, string>> = { crossUp: "crosses above", crossDown: "crosses below" };
 
+/** Which settings of a drawing are moments. */
+const MOMENTS: Record<string, number[]> = { line: [0, 2, 4], level: [0], avwap: [0], after: [0] };
+export const moment = (ms: number): string => new Date(ms).toISOString().slice(0, 16).replace("T", " ");
+
 export function clock(m: number): string {
   return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
 }
@@ -70,7 +74,8 @@ export function show(e: Expr, parent = 0): string {
     case "name": return e.name;
     case "call": {
       const isRange = e.fn === "range_high" || e.fn === "range_low";
-      const args = e.args.map((a, i) => (isRange && i < 2 && a.k === "num" ? clock(a.v) : show(a)));
+      const times = MOMENTS[e.fn], given = e.fn === "line" && e.args[4]?.k === "num" && e.args[4].v === 0 ? e.args.slice(0, 4) : e.args;
+      const args = given.map((a, i) => (a.k !== "num" ? show(a) : isRange && i < 2 ? clock(a.v) : times?.includes(i) ? `"${moment(a.v)}"` : show(a)));
       return `${e.fn}(${args.join(", ")})`;
     }
     case "neg": return `-${show(e.e, 7)}`;

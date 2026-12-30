@@ -50,7 +50,7 @@ export class Runner {
   private chain: Promise<unknown> = Promise.resolve();
   private limitDay = -1;
   private readonly ms: number;
-  private readonly keep: number;
+  private keep: number;
   private readonly now: () => number;
 
   constructor(readonly d: DeploymentRow, private strategy: CompiledStrategy | null, private deps: RunnerDeps) {
@@ -139,6 +139,8 @@ export class Runner {
       if (b.t + this.ms <= now) { if (!last || b.t > last.t) this.closed.push(b); }
       else this.forming = b;
     }
+    // An anchored VWAP needs every bar since its anchor, so its history grows.
+    if (this.closed.length > this.keep * 2) this.keep = Math.max(this.keep, (this.strategy?.warmup(this.d.tf) ?? 0) + 50);
     if (this.closed.length > this.keep * 2) this.closed.splice(0, this.closed.length - this.keep);
     const p = this.forming?.c ?? this.closed.at(-1)?.c ?? null;
     if (p !== null) { this.price = p; this.priceAt = this.forming ? now : this.closed.at(-1)!.t + this.ms; }

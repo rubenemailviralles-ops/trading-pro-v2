@@ -4,6 +4,7 @@ import { NEWS, NEWS_TO, type NewsRegion } from "../news";
 import type { Session, Zone } from "../time";
 import { tfToMs, type Timeframe } from "../types";
 import { show, type BinOp, type Distance, type Expr, type StrategyAst } from "./ast";
+import { expandAst } from "./expand";
 import { FUNCTIONS } from "./functions";
 import { LIB, TRADER } from "./mql5-lib";
 
@@ -13,7 +14,8 @@ const OPS: Record<BinOp, string> = { "+": "ADD", "-": "SUB", "*": "MUL", "/": "D
 const PERIOD: Record<Timeframe, string> = { "1m": "PERIOD_M1", "5m": "PERIOD_M5", "15m": "PERIOD_M15", "30m": "PERIOD_M30", "1h": "PERIOD_H1", "4h": "PERIOD_H1", "1d": "PERIOD_H1" };
 const num = (v: number) => (Number.isInteger(v) ? `${v}.0` : String(v).includes("e") ? v.toFixed(12) : String(v));
 
-export function toMql5(ast: StrategyAst, tf: Timeframe, warmup: number): string {
+export function toMql5(rules: StrategyAst, tf: Timeframe, warmup: number): string {
+  const ast = expandAst(rules);
   const lets = new Map(ast.lets.map((l) => [l.name, l.e])), body: string[] = [], known = new Map<string, string>(), series = new Map<string, string>([["", "s"]]), globals: string[] = [];
   let count = 0;
   const base = tfToMs(tf) / 1000;
@@ -45,7 +47,7 @@ export function toMql5(ast: StrategyAst, tf: Timeframe, warmup: number): string 
   const expand = (e: Expr): string => show(sub(e));
   const sub = (e: Expr): Expr => { switch (e.k) { case "num": return e; case "name": return lets.has(e.name) ? sub(lets.get(e.name)!) : e; case "call": return { ...e, args: e.args.map(sub) }; case "bin": return { ...e, l: sub(e.l), r: sub(e.r) }; default: return { ...e, e: sub(e.e) }; } };
   function call(fn: string, args: Expr[], ctx: string, s: string, line: (make: (out: string) => string) => string): string {
-    const kinds = FUNCTIONS[fn].args, a = args.map((x, i) => (kinds[i] === "src" || kinds[i] === "cond" ? arr(x, ctx) : x.k === "num" ? (kinds[i] === "num" ? num(x.v) : String(x.v)) : String(ZONE[(x as { name: Zone }).name])));
+    const kinds = FUNCTIONS[fn].args, a = args.map((x, i) => (kinds[i] === "src" || kinds[i] === "cond" ? arr(x, ctx) : x.k === "num" ? (kinds[i] === "num" || kinds[i] === "val" ? num(x.v) : kinds[i] === "time" ? String(Math.round(x.v / 1000)) : String(x.v)) : String(ZONE[(x as { name: Zone }).name])));
     const src = (name: string, ...rest: string[]) => line((o) => `${name}(${[a[0], `${s}.n`, ...a.slice(1), ...rest].join(", ")}, ${o});`), bars = (name: string, ...rest: string[]) => line((o) => `${name}(${[s, ...rest].join(", ")}, ${o});`);
     switch (fn) {
       case "sma": case "ema": case "wma": case "rma": case "rsi": case "stdev": case "highest": case "lowest": case "change": case "roc": case "within": return src(fn[0].toUpperCase() + fn.slice(1));
@@ -61,6 +63,23 @@ export function toMql5(ast: StrategyAst, tf: Timeframe, warmup: number): string 
       case "abs": return src("Abs");
       case "min": case "max": return line((o) => `Pick(${a[0]}, ${a[1]}, ${s}.n, ${fn === "max"}, ${o});`);
       case "rising": return line((o) => `Streak(${a[0]}, ${s}.n, ${a[1]}, 1, ${o});`); case "falling": return line((o) => `Streak(${a[0]}, ${s}.n, ${a[1]}, -1, ${o});`);
+      case "iff": return line((o) => `Iff(${a[0]}, ${a[1]}, ${a[2]}, ${s}.n, ${o});`);
+      case "cum": return src("Cum"); case "sqrt": return src("Curve", "0"); case "log": return src("Curve", "1"); case "exp": return src("Curve", "2"); case "atan": return src("Curve", "3");
+      case "day_sum": return bars("DaySum", ...a); case "same_time_avg": return bars("SameTime", ...a); case "bar_number": return line((o) => `BarNumber(${s}.n, ${o});`);
+      case "meandev": return src("MeanDev"); case "linreg": return src("LinReg"); case "percentrank": return src("PercentRank"); case "percentile": return src("Percentile"); case "updown": return src("UpDown"); case "rci": return src("Rci"); case "kama": return src("Kama"); case "mcginley": return src("McGinley");
+      case "correlation": return line((o) => `Correl(${a[0]}, ${a[1]}, ${s}.n, ${a[2]}, ${o});`);
+      case "high_age": return src("Age", "1"); case "low_age": return src("Age", "-1");
+      case "alma": return line((o) => `Weighted(${a[0]}, ${s}.n, ${a[1]}, 0, ${a[2]}, ${a[3]}, ${o});`); case "hamming": return src("Weighted", "1", "0.0", "1.0");
+      case "fisher": return bars("Fisher", ...a); case "psar": return bars("Psar", ...a); case "volatility_stop": return bars("VolStop", ...a);
+      case "swing_high": case "swing_low": case "auto_resistance": case "auto_support": { const up = /high|resistance/.test(fn); return line((o) => `${fn.startsWith("swing") ? "Swing" : "TrendLine"}(${s}.${up ? "h" : "l"}, ${s}.n, ${a[0]}, ${a[1]}, ${up ? 1 : -1}, ${o});`); }
+      case "bull_divergence": return bars("Diverge", ...a, "-1"); case "bear_divergence": return bars("Diverge", ...a, "1");
+      case "zigzag_high": return bars("ZigZag", a[0], "1"); case "zigzag_low": return bars("ZigZag", a[0], "-1"); case "zigzag_dir": return bars("ZigZag", a[0], "0");
+      case "bull_fvg_top": return bars("Gaps", a[0], "0"); case "bull_fvg_bottom": return bars("Gaps", a[0], "1"); case "bear_fvg_top": return bars("Gaps", a[0], "2"); case "bear_fvg_bottom": return bars("Gaps", a[0], "3"); case "new_bull_fvg": return bars("Gaps", a[0], "4"); case "new_bear_fvg": return bars("Gaps", a[0], "5"); case "inverse_fvg_up": return bars("Gaps", a[0], "6"); case "inverse_fvg_down": return bars("Gaps", a[0], "7");
+      case "bull_ob_top": return bars("Blocks", ...a, "0"); case "bull_ob_bottom": return bars("Blocks", ...a, "1"); case "bear_ob_top": return bars("Blocks", ...a, "2"); case "bear_ob_bottom": return bars("Blocks", ...a, "3");
+      case "value_when": return line((o) => `ValueWhen(${a[0]}, ${a[1]}, ${s}.n, ${o});`); case "first_since": return line((o) => `FirstSince(${a[0]}, ${a[1]}, ${s}.n, ${o});`);
+      case "lowest_since": case "highest_since": return line((o) => `Since(${a[0]}, ${a[1]}, ${s}.n, ${fn === "highest_since" ? 1 : -1}, ${o});`);
+      case "next_up": return bars("NextLevel", ...a, "1"); case "next_down": return bars("NextLevel", ...a, "-1");
+      case "line": return bars("Drawn", ...a); case "level": return bars("Drawn", a[0], a[1], a[0], a[1], "0"); case "after": return bars("After", a[0]); case "avwap": return bars("AnchoredVwap", a[0]);
       // A new function in the language must be ported before it can be exported.
       default: throw new Error(`"${fn}" can't be exported to MetaTrader yet`);
     }

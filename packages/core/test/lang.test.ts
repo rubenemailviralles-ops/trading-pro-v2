@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { compile, parse, seriesFromBars, show, sliceSeries, toPine, translate, FUNCTIONS } from "../src/index";
-import { market, strat } from "./helpers";
+import { everyCall, market, strat } from "./helpers";
 
 const err = (src: string) => { const r = compile(src); return r.ok ? "" : r.errors.map((e) => `${e.line}|${e.message}`).join("\n"); };
 const wrap = (s: string) => `${s}\nstop 1%`;
@@ -37,16 +37,10 @@ test("a condition can continue on the next line", () => expect(err("long when cl
 /** The most important property of a backtester: the past must not change when the future arrives. */
 test("no function looks ahead", () => {
   const full = market("15m", 20);
-  const example: Record<string, string> = {
-    len: "10", num: "2", cond: "close > open", zone: "newyork",
-  };
-  const exprs = Object.entries(FUNCTIONS).map(([name, d]) => {
-    let c = 0, s = 0;
-    return `${name}(${d.args.map((a) => (a === "src" ? (s++ ? "open" : "close") : a === "clock" ? (c++ ? "10:30" : "09:30") : example[a])).join(", ")})`;
-  });
+  const exprs = everyCall(full.t[0]).map((x) => x.e);
   exprs.push("ema(close, 10) on 1h", "atr(5) on 4h", "supertrend(2, 5) on 1d", "close[3]");
   for (const e of exprs) {
-    const isCond = /^(rising|falling|within)/.test(e);
+    const isCond = FUNCTIONS[e.split("(")[0]]?.scale === "cond";
     const st = strat(isCond ? `long when ${e}\nstop 1%` : `x = ${e}\nlong when x > 0\nstop 1%`);
     const get = (s: typeof full) => (isCond ? st.evaluate(s).long! : st.plot(s)[0]?.values ?? st.evaluate(s).long!);
     const a = get(full);
