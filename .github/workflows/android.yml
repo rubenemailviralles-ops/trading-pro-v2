@@ -2,7 +2,7 @@ name: Android app
 on:
   push:
     branches: [main, android-app]
-    # Every release has to be installed by hand, so only a change to the app itself makes one.
+    # Phones are asked to install every release, so only a change to the app itself makes one.
     paths: ["apps/android/**"]
   workflow_dispatch:
 permissions: { contents: read }
@@ -21,7 +21,12 @@ jobs:
         with: { gradle-version: "8.14.3" }
       - run: npm ci
         env: { PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1" }
-      - run: gradle -p apps/android assembleDebug lintRelease --console=plain
+      # Two versions, so the test can update one to the other the way a person would.
+      - run: |
+          gradle -p apps/android assembleDebug lintRelease --console=plain
+          cp apps/android/app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/one.apk"
+          gradle -p apps/android assembleDebug -PappBuild=2 --console=plain
+          cp apps/android/app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/two.apk"
       - run: npm run build:static
         env: { NEXT_PUBLIC_BASE_PATH: /trading-pro-v2 }
       - name: Allow the emulator to use hardware acceleration
@@ -37,13 +42,13 @@ jobs:
           ram-size: 3072M
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
-          script: node --import tsx e2e/android.ts apps/android/app/build/outputs/apk/debug/app-debug.apk
+          script: node --import tsx e2e/android.ts ${{ runner.temp }}/one.apk ${{ runner.temp }}/two.apk
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: android-screens, path: test-results/android, if-no-files-found: ignore }
   release:
     needs: test
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions: { contents: write }
     steps:
@@ -52,22 +57,29 @@ jobs:
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: "8.14.3" }
-      # Android only installs an update over an old copy when both carry the same signature. That key must stay out of
-      # this public repository, so it comes from two repository secrets. Without them each build gets a key of its own.
+      # Android only installs an update over an old copy when both carry the same signature. The private key is the
+      # secret ANDROID_SIGNING_KEY (base64 of its PKCS8 form); its public half is apps/android/signing-certificate.pem.
+      # Never replace either one: phones would refuse the update, and uninstalling erases strategies and keys.
+      # Without the secret nothing is released, because phones could never update from such a copy.
       - name: Signing key
-        env: { KEYSTORE: "${{ secrets.ANDROID_KEYSTORE }}", PASSWORD: "${{ secrets.ANDROID_KEYSTORE_PASSWORD }}" }
+        id: key
+        env: { SIGNING_KEY: "${{ secrets.ANDROID_SIGNING_KEY }}" }
         run: |
-          F="$RUNNER_TEMP/signing.keystore"
-          if [ -n "$KEYSTORE" ]; then echo "$KEYSTORE" | base64 -d > "$F"
-          else
-            PASSWORD="$(openssl rand -hex 24)"; echo "::add-mask::$PASSWORD"
-            echo "::warning::No signing key is set up, so this build can't be installed over an earlier one."
-            keytool -genkeypair -keystore "$F" -storetype PKCS12 -storepass "$PASSWORD" -alias trading-pro -keyalg RSA -keysize 3072 -validity 10950 -dname "CN=Trading Pro"
+          if [ -z "$SIGNING_KEY" ]; then echo "::warning::Nothing was released: the ANDROID_SIGNING_KEY secret isn't set. Add it under Settings, Secrets and variables, Actions, then run this workflow again."; exit 0; fi
+          umask 077; F="$RUNNER_TEMP/signing.p12"; K="$RUNNER_TEMP/key.pem"; trap 'rm -f "$K"' EXIT
+          PASSWORD="$(openssl rand -hex 24)"; echo "::add-mask::$PASSWORD"
+          if ! printf '%s' "$SIGNING_KEY" | tr -d '[:space:]' | base64 -d | openssl pkey -inform DER -out "$K" || [ "$(openssl pkey -in "$K" -pubout)" != "$(openssl x509 -in apps/android/signing-certificate.pem -noout -pubkey)" ]; then
+            echo "::error::ANDROID_SIGNING_KEY isn't the key this app is signed with. Check that it was copied completely."; exit 1
           fi
-          echo "ANDROID_KEYSTORE_FILE=$F" >> "$GITHUB_ENV"; echo "ANDROID_KEYSTORE_PASSWORD=$PASSWORD" >> "$GITHUB_ENV"
-      - run: gradle -p apps/android assembleRelease -PappBuild=${{ github.run_number }} --console=plain
-      - run: |
+          PASSWORD="$PASSWORD" openssl pkcs12 -export -inkey "$K" -in apps/android/signing-certificate.pem -name trading-pro -out "$F" -passout env:PASSWORD
+          echo "ANDROID_KEYSTORE_FILE=$F" >> "$GITHUB_ENV"; echo "ANDROID_KEYSTORE_PASSWORD=$PASSWORD" >> "$GITHUB_ENV"; echo "ok=1" >> "$GITHUB_OUTPUT"
+      - if: steps.key.outputs.ok
+        run: gradle -p apps/android assembleRelease -PappBuild=${{ github.run_number }} --console=plain
+      - if: steps.key.outputs.ok
+        run: |
           cp apps/android/app/build/outputs/apk/release/app-release.apk Trading-Pro.apk
-          "$(ls -d $ANDROID_HOME/build-tools/* | tail -1)/apksigner" verify --print-certs Trading-Pro.apk
-          gh release create "android-${{ github.run_number }}" Trading-Pro.apk --latest --title "Trading Pro for Android, build ${{ github.run_number }}" --notes "Download Trading-Pro.apk on your phone and open it. Android asks once to allow installs from your browser."
+          want="$(openssl x509 -in apps/android/signing-certificate.pem -outform DER | sha256sum | cut -d' ' -f1)"
+          "$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs Trading-Pro.apk | tee signer.txt
+          grep -q "SHA-256 digest: $want" signer.txt || { echo "::error::The app is signed with another key, so phones could not update to it."; exit 1; }
+          gh release create "android-${{ github.run_number }}" Trading-Pro.apk --target "$GITHUB_SHA" --latest --title "Trading Pro for Android, build ${{ github.run_number }}" --notes "Download Trading-Pro.apk on your phone and open it. Android asks once to allow installs from your browser. After that the app offers new versions by itself when you open it."
         env: { GH_TOKEN: "${{ github.token }}" }

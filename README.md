@@ -43,7 +43,8 @@ If the stop is hit, 1% of the account is gone with everything in it: the price d
 - Keeping the phone awake uses battery. Leave it on a charger when you can.
 - Some makers close apps on their own whatever the settings say. The app links to what to switch off on yours.
 - So that it can carry on after a restart, the phone keeps the key that opens your broker keys in Android's own key store until you tap **Lock now**. Anyone who can unlock the phone can open the app, so use a screen lock.
-- It shows the same site as the browser, so the app updates itself. The APK only needs replacing when the shell changes.
+- It updates itself when you open it. Changes to the site arrive straight away, and running strategies carry on within seconds. If you are typing something, it shows an **Update now** button instead. When the shell changes, the app offers the new APK and installs it over the old one, which keeps strategies and keys.
+- Releases need the repository secret `ANDROID_SIGNING_KEY`. Its public half is `apps/android/signing-certificate.pem`. Never replace either: phones only accept updates signed with the same key. Build 10 and earlier were signed with throwaway keys, so moving on from one of those takes one uninstall and reinstall.
 
 Its source is in `apps/android`. A test on an Android emulator connects a pretend Bybit, locks the phone, forces deep sleep for ten minutes, kills the app and restarts the phone, and checks that trading goes on each time. It has not been run on every make of phone.
 

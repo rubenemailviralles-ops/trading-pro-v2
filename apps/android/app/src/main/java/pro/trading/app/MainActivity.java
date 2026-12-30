@@ -21,6 +21,7 @@ public final class MainActivity extends Activity {
     FrameLayout frame;
     private TextView note;
     private ValueCallback<Uri[]> picking;
+    private Updater updater;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -28,9 +29,11 @@ public final class MainActivity extends Activity {
         note = new TextView(this); note.setText("Can't reach Trading Pro. Check your internet connection. Trying again every few seconds."); note.setTextSize(16); note.setGravity(Gravity.CENTER); note.setPadding(72, 0, 72, 0); note.setBackgroundColor(getColor(R.color.bg)); note.setVisibility(View.GONE);
         frame.addView(note, new FrameLayout.LayoutParams(-1, -1));
         setContentView(frame);
+        updater = new Updater(this);
     }
     void offline(boolean yes) { note.setVisibility(yes ? View.VISIBLE : View.GONE); }
-    @Override protected void onStart() { super.onStart(); Page.get(this).show(this); }
+    @Override protected void onStart() { super.onStart(); Page.get(this).show(this); updater.check(); }
+    @Override protected void onDestroy() { updater.close(); super.onDestroy(); }
     @Override protected void onStop() { Page.get(this).hide(this); super.onStop(); }
     @SuppressLint("GestureBackNavigation") @SuppressWarnings("deprecation")
     @Override public void onBackPressed() { if (!Page.get(this).back()) moveTaskToBack(true); }

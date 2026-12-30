@@ -15,4 +15,4 @@ export function useSweep() {
   };
   return { progress, go, cancel: () => ctl.current?.abort() };
 }
-export const Progress = ({ p, onCancel }: { p: [number, number]; onCancel: () => void }) => <div className="flex items-center gap-3" role="status"><div className="h-1.5 w-40 rounded-full bg-line2"><i className="block h-full rounded-full bg-ink" style={{ width: `${(p[0] / p[1]) * 100}%` }} /></div><span className="num text-sm text-ink2">{p[0]} of {p[1]} backtests</span><Button size="sm" variant="ghost" onClick={onCancel}>Cancel</Button></div>;
+export const Progress = ({ p, onCancel }: { p: [number, number]; onCancel: () => void }) => <div data-working className="flex items-center gap-3" role="status"><div className="h-1.5 w-40 rounded-full bg-line2"><i className="block h-full rounded-full bg-ink" style={{ width: `${(p[0] / p[1]) * 100}%` }} /></div><span className="num text-sm text-ink2">{p[0]} of {p[1]} backtests</span><Button size="sm" variant="ghost" onClick={onCancel}>Cancel</Button></div>;

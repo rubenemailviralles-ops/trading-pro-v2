@@ -14,12 +14,13 @@ android {
         versionName "1.0.${project.findProperty("appBuild") ?: "0"}"
         buildConfigField "String", "SITE", "\"${site}\""
         buildConfigField "String", "TEST_HOST", "\"\""
+        buildConfigField "String", "RELEASES", "\"https://github.com/rubenemailviralles-ops/trading-pro-v2/releases\""
     }
     buildFeatures { buildConfig true }
     signingConfigs { release { if (keystore) { storeFile file(keystore); storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD"); keyAlias "trading-pro"; keyPassword System.getenv("ANDROID_KEYSTORE_PASSWORD") } } }
     buildTypes {
         // For the emulator test: the site and a pretend exchange run on the test machine.
-        debug { buildConfigField "String", "SITE", "\"http://localhost:4400/trading-pro-v2/\""; buildConfigField "String", "TEST_HOST", "\"http://localhost:4320\"" }
+        debug { buildConfigField "String", "SITE", "\"http://localhost:4400/trading-pro-v2/\""; buildConfigField "String", "TEST_HOST", "\"http://localhost:4320\""; buildConfigField "String", "RELEASES", "\"http://localhost:4330/releases\"" }
         release { minifyEnabled false; if (keystore) signingConfig signingConfigs.release }
     }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }

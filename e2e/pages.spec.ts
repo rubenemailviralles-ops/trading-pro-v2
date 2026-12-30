@@ -182,3 +182,24 @@ test("the browser edition: Bitstamp's overlapping pages never repeat a bar", asy
   // The same bars, asked for in one long stretch, must be strictly in order: the app refuses them otherwise and shows no example at all.
   await expect(p.getByText("arrived out of order")).toHaveCount(0); await p.reload(); await expect(p.getByTestId("strategy-chart").getByText(/^Example/)).toBeVisible({ timeout: 60_000 });
 });
+
+test("the browser edition: a newly published version arrives on opening the app, never over unsaved typing", async ({ page: p }) => {
+  let build = "", loads = 0;
+  await p.route("**/version.json?*", async (r) => (build ? r.fulfill({ json: { build } }) : r.continue()));
+  p.on("load", () => loads++);
+  await p.addInitScript(() => localStorage.setItem("tp-mode", "simple"));
+  // Up to date: nothing happens.
+  await p.goto(HOME); const idea = p.getByLabel("Type a trading idea"); await expect(idea).toBeVisible(); await p.waitForTimeout(1500); expect(loads).toBe(1);
+  const { build: now } = (await (await p.request.get(`${HOME}version.json`)).json()) as { build: string }; expect(now).toMatch(/^\w+$/);
+  // Published while the person types: a button, and the text stays.
+  build = "next"; await idea.fill("Buy when RSI crosses above 30"); await p.waitForTimeout(15_000);
+  await p.evaluate(() => window.dispatchEvent(new Event("tp-open"))); await expect(p.getByText("A new version is ready.")).toBeVisible(); await p.waitForTimeout(1000); expect(loads).toBe(1); await expect(idea).toHaveValue("Buy when RSI crosses above 30");
+  // Nothing unsaved any more, and back after a while away: it loads by itself, once.
+  await idea.fill(""); await p.waitForTimeout(5500); await p.evaluate(() => window.dispatchEvent(new Event("tp-open"))); await expect.poll(() => loads).toBe(2);
+  await expect(p.getByText("A new version is ready.")).toBeVisible(); await p.waitForTimeout(2500); expect(loads, "no endless loading while the site still serves the old page").toBe(2);
+  // The new page says so, once.
+  build = ""; await p.evaluate((b) => sessionStorage.setItem("tp-updating", JSON.stringify({ build: b, at: Date.now() })), now); await p.reload(); await expect(p.getByText("Updated to the newest version")).toBeVisible();
+  // Opened with a version already waiting. Then without a connection to the site.
+  build = "later"; loads = 0; await p.goto(HOME); await expect.poll(() => loads).toBe(2);
+  await p.unroute("**/version.json?*"); await p.route("**/version.json?*", (r) => r.abort()); await p.evaluate(() => sessionStorage.clear()); await p.reload(); await expect(idea).toBeVisible(); await expect(p.getByText("A new version is ready.")).toHaveCount(0);
+});

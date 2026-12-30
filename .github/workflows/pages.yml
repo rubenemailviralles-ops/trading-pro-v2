@@ -18,7 +18,7 @@ jobs:
         env: { PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1" }
       - run: npm test
       - run: npm run build:static
-        env: { NEXT_PUBLIC_BASE_PATH: "/${{ github.event.repository.name }}" }
+        env: { NEXT_PUBLIC_BASE_PATH: "/${{ github.event.repository.name }}", NEXT_PUBLIC_BUILD: "${{ github.sha }}" }
       # The cTrader robot is offered for download next to the app.
       - run: |
           dotnet build -c Release apps/ctrader-bot/TradingPro/TradingPro.csproj

@@ -96,6 +96,8 @@ final class Page {
         settle();
         a.frame.addView(web, 0, new ViewGroup.LayoutParams(-1, -1));
         web.onResume(); a.offline(failed);
+        // The page looks for a newer version of itself on the way in. Off screen it can't tell that it is off screen.
+        js("window.dispatchEvent(new Event('tp-open'))");
     }
     void hide(MainActivity a) {
         if (screen != a) return;

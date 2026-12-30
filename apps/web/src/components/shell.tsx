@@ -11,6 +11,7 @@ import { serverLink } from "@/lib/link";
 import { native } from "@/lib/native";
 import { initPrefs } from "@/lib/store";
 import { PinForm, useAwake } from "./phone-broker";
+import { Updater } from "./updater";
 import { Button, Dialog, Popover, TipProvider } from "./ui";
 
 export function Providers({ children }: { children: ReactNode }) {
@@ -69,6 +70,7 @@ function Shell({ children }: { children: ReactNode }) {
         </nav>
         <div className="ml-auto flex items-center gap-1"><LiveSummary /><Bellbox /></div>
       </header>
+      <Updater keysOpen={status?.keys === "open"} />
       {!up && linked && <div role="alert" className="shrink-0 border-b border-down/40 bg-down/10 px-4 py-1.5 text-sm">Your server can&apos;t be reached, or you need to <Link href="/connections" className="underline">sign in again</Link>. Running strategies keep trading there either way.</div>}
       {!up && !linked && <div role="alert" className="shrink-0 border-b border-down/40 bg-down/10 px-4 py-1.5 text-sm">The engine isn&apos;t reachable. Live prices and backtest data are paused; this page reconnects by itself. If it stays like this, start the engine with <code className="font-mono text-xs">npm run dev</code>.</div>}
       {status?.keys === "locked" && path !== "/connections" && <div role="alert" className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-live/40 bg-live/10 px-4 py-2 text-sm"><span>{mine ? "Your broker strategies are waiting. Enter your PIN so this app can manage them." : "Your broker connection is locked."}</span><Button size="sm" onClick={() => setAsking(true)}>Enter PIN</Button></div>}

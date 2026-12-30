@@ -1,10 +1,12 @@
 /**
  * Runs the Android app on an emulator against a pretend Bybit and checks the one thing it exists for: trading goes on
  * with the phone locked and asleep, after Android kills the app, and after the phone restarts.
- *   node --import tsx e2e/android.ts path/to/app-debug.apk
+ * At the end it updates the app to a second version, the way a person would.
+ *   node --import tsx e2e/android.ts path/to/version-1.apk path/to/version-2.apk
  */
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import WebSocket from "ws";
 
 const APP = "pro.trading.app", KEY = "demo-key-1234", SECRET = "demo-secret", PIN = "482913x", shots = "test-results/android";
@@ -41,7 +43,21 @@ async function page() {
   return { run, press, fill, sees, close: () => ws.close() };
 }
 const gaps = (t: number[], from: number, to: number) => { const x = [from, ...t.filter((v) => v > from && v < to), to]; return Math.max(...x.slice(1).map((v, i) => v - x[i])) / 1000; };
-const tunnel = () => { adb("reverse", "tcp:4400", "tcp:4400"); adb("reverse", "tcp:4320", "tcp:4320"); };
+const tunnel = () => { adb("reverse", "tcp:4400", "tcp:4400"); adb("reverse", "tcp:4320", "tcp:4320"); adb("reverse", "tcp:4330", "tcp:4330"); };
+/** Answers like GitHub's release page. Nothing newer exists until the update is tested. */
+let newest = 1;
+createServer((q, r) => {
+  if (q.url === "/releases/latest") { r.writeHead(302, { location: `http://localhost:4330/releases/tag/android-${newest}` }); return r.end(); }
+  if (q.url === "/releases/download/android-2/Trading-Pro.apk") { const b = readFileSync(process.argv[3]); r.writeHead(200, { "content-length": b.length }); return r.end(b); }
+  r.writeHead(404); r.end();
+}).listen(4330, "127.0.0.1");
+/** Presses a button of Android itself, outside the page. */
+const tap = (name: RegExp) => until(`Android's button ${name}`, () => {
+  sh("uiautomator dump /sdcard/w.xml"); const x = sh("cat /sdcard/w.xml");
+  for (const [n] of x.matchAll(/<node [^>]*>/g)) { const t = /text="([^"]*)"/.exec(n)?.[1] ?? "", b = /bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(n); if (b && name.test(t) && n.includes('clickable="true"')) { sh(`input tap ${(+b[1] + +b[3]) / 2 | 0} ${(+b[2] + +b[4]) / 2 | 0}`); return true; } }
+  return false;
+}, 90_000);
+const installed = (k: string) => new RegExp(`${k}=(\\S+( [\\d:]+)?)`).exec(sh(`dumpsys package ${APP}`))?.[1].replace(/ minSdk.*/, "");
 
 const servers = ["e2e/static-server.ts", "e2e/fake-bybit.ts"].map((f) => spawn("npx", ["tsx", f], { stdio: "inherit", detached: true }));
 async function main() {
@@ -103,6 +119,20 @@ async function main() {
   log("The phone restarts"); adb("reboot"); await wait(10_000); adb("wait-for-device"); await until("the phone to start", () => tryAdb("shell", "getprop sys.boot_completed") === "1", 240_000); const booted = Date.now(); tunnel();
   await until("trading to continue without opening the app", async () => (await state()).polls.at(-1)! > booted, 240_000); log(`   back ${Math.round((Date.now() - booted) / 1000)} s after starting up`);
   await wait(420_000); { const s = await state(), g = gaps(s.polls, booted + 60_000 > s.polls.find((v) => v > booted)! ? booted + 60_000 : s.polls.find((v) => v > booted)!, Date.now()); check(s.orders.length === 1, "still the same single trade"); check(g < 15, `and kept checking for seven minutes, longest gap ${g.toFixed(1)} s`); }
+
+  log("A new version of the app, with a trade open"); sh("input keyevent KEYCODE_WAKEUP"); sh("wm dismiss-keyguard"); await wait(1500);
+  const first = installed("firstInstallTime"); check(installed("versionCode") === "1", "version 1 is installed");
+  // The person allows this once, on a screen Android opens by itself.
+  sh(`appops set ${APP} REQUEST_INSTALL_PACKAGES allow`); newest = 2; sh(`am force-stop ${APP}`); sh(`am start -W -n ${APP}/.MainActivity`);
+  await wait(4000); shot("5-update"); await tap(/^update$/i); await wait(3000); shot("6-install"); await tap(/^(update|install)$/i);
+  await until("the new version", () => installed("versionCode") === "2", 120_000); const updated = Date.now(); check(installed("firstInstallTime") === first, "it was updated, not installed from scratch");
+  await until("trading to continue after the update without opening the app", async () => (await state()).polls.at(-1)! > updated + 1000, 180_000); log(`   back ${Math.round((Date.now() - updated) / 1000)} s after the update`);
+  check((await state()).orders.length === 1, "still one trade");
+
+  log("A new version of the site: it arrives on the way back into the app"); sh(`am start -W -n ${APP}/.MainActivity`); await wait(3000); p = await page(); await p.sees("Systems");
+  sh("input keyevent KEYCODE_HOME"); await wait(6000); await p.run("window.__old = true"); const v = "apps/web/.next-static/version.json", was = readFileSync(v, "utf8");
+  await wait(16_000); writeFileSync(v, JSON.stringify({ build: "newer" })); sh(`am start -W -n ${APP}/.MainActivity`);
+  p.close(); await until("the page to load again", async () => { const q = await page(); try { return !(await q.run<boolean>("!!window.__old")); } finally { q.close(); } }, 60_000); check(true, "the page replaced itself"); writeFileSync(v, was);
 
   log("Opening the app and stopping"); sh("input keyevent KEYCODE_WAKEUP"); sh("wm dismiss-keyguard"); await wait(1500); sh(`am start -W -n ${APP}/.MainActivity`); p = await page();
   await p.run("location.href = '/trading-pro-v2/live/'"); await wait(3000); p.close(); p = await page(); await p.sees("Lock test"); check(!(await p.run<string>("document.body.innerText")).includes("Enter PIN"), "no PIN asked on the way in"); await p.sees("Open at your broker"); shot("5-live");
