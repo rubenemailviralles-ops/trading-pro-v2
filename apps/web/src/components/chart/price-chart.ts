@@ -4,7 +4,7 @@
  */
 import type { BarSeries } from "@tp/core";
 import {
-  CandlestickSeries, ColorType, CrosshairMode, HistogramSeries, LineSeries, LineStyle, createChart, type CandlestickData, type HistogramData, type IChartApi, type IPriceLine, type ISeriesApi, type ISeriesPrimitive, type LineData, type Logical, type Time, type UTCTimestamp, type WhitespaceData,
+  CandlestickSeries, ColorType, CrosshairMode, HistogramSeries, LineSeries, LineStyle, LineType, createChart, type CandlestickData, type HistogramData, type IChartApi, type IPriceLine, type ISeriesApi, type ISeriesPrimitive, type LineData, type Logical, type Time, type UTCTimestamp, type WhitespaceData,
 } from "lightweight-charts";
 import type { PlotData } from "@/lib/backtest.worker";
 import { decimals, fmtTime } from "@/lib/format";
@@ -17,6 +17,9 @@ const WINDOW = 12_000;
 const FAST_WINDOW = 1_000;
 type LineRow = LineData<UTCTimestamp> | WhitespaceData<UTCTimestamp>;
 type HistRow = HistogramData<UTCTimestamp> | WhitespaceData<UTCTimestamp>;
+
+/** Levels that jump from one price to the next, instead of gliding there. */
+const STEPS = /^(?:swing_|range_|prev_day|day_open|pivot|fractal_|zigzag_|year_|dc_|auto_fib|[a-z_]*_since|(?:high|low) on)/;
 
 export class PriceChart {
   readonly chart: IChartApi;
@@ -69,7 +72,7 @@ export class PriceChart {
       this.legend.push({ label: p.label, color, dashed, pane: p.pane, values: p.values });
       const hist = p.style === "histogram";
       const s = hist ? this.chart.addSeries(HistogramSeries, { color: "#5a6a80", priceLineVisible: false, lastValueVisible: false }, pane)
-        : this.chart.addSeries(LineSeries, { color, lineWidth: 2, lineStyle: dashed ? LineStyle.Dashed : LineStyle.Solid, priceLineVisible: false, lastValueVisible: !!p.pane, crosshairMarkerVisible: false, priceFormat: p.pane ? { type: "price", precision: 2, minMove: 0.01 } : { type: "price", precision: dp, minMove: 10 ** -dp } }, pane);
+        : this.chart.addSeries(LineSeries, { color, lineWidth: 2, lineStyle: dashed ? LineStyle.Dashed : LineStyle.Solid, ...(STEPS.test(p.id) && { lineType: LineType.WithSteps }), priceLineVisible: false, lastValueVisible: !!p.pane, crosshairMarkerVisible: false, priceFormat: p.pane ? { type: "price", precision: 2, minMove: 0.01 } : { type: "price", precision: dp, minMove: 10 ** -dp } }, pane);
       if (k === 0) for (const v of p.levels) s.createPriceLine({ price: v, color: "#3a4453", lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: false, title: "" });
       const rows = new Array<LineRow>(n);
       for (let i = 0; i < n; i++) rows[i] = Number.isFinite(p.values[i]) ? { time: time(i), value: p.values[i] } : { time: time(i) };

@@ -165,8 +165,8 @@ function plain(typed: string, drawn: DrawnName[] = []): Translation {
 
   // --- Indicators and drawings by name
   if (/mich(?:ae|ea)l/i.test(text)) text = text.replace(/\b(?:the|these|those)\s+bands\b/gi, "michaels bands");
-  const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s*"), kinds = drawn.map((d) => d.label.replace(/\s*\d+$/, "").toLowerCase());
-  const mine = drawn.map((d, k): Named => ({ re: `(?:my\\s+|the\\s+)?(?:drawn\\s+)?${esc(d.label.toLowerCase())}${kinds.filter((x) => x === kinds[k]).length === 1 ? `|(?:my\\s+|the\\s+)?(?:drawn\\s+)?${esc(kinds[k])}(?!\\s*\\d)` : ""}`, n: 0, text: () => { for (const l of d.def.split("\n")) { const [a, ...b] = l.split(" = "); use(a.trim(), b.join(" = ")); } return d.name; }, ...(d.edges && { edges: d.edges }) }));
+  const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s*"), called = drawn.map((d) => [...(/^[a-z ]+ \d+$/i.test(d.label) ? [d.label.replace(/\s*\d+$/, "").toLowerCase()] : []), ...(d.also ?? [])]), only = (k: number) => called[k].filter((x) => called.filter((y) => y.includes(x)).length === 1);
+  const mine = drawn.map((d, k): Named => ({ re: `(?:my\\s+|the\\s+)?(?:drawn\\s+)?${esc(d.label.toLowerCase())}${only(k).map((x) => `|(?:my\\s+|the\\s+)?(?:drawn\\s+)?${esc(x)}(?!\\s*\\d)`).join("")}`, n: 0, text: () => { for (const l of d.def.split("\n")) { const [a, ...b] = l.split(" = "); use(a.trim(), b.join(" = ")); } return d.name; }, ...(d.edges && { edges: d.edges }) }));
   const PRICE = String.raw`(?:(?:the\s+)?(?:price|close|candle|market|it)\s+)?`, wide = (e: [string, string] | undefined, n: number) => e?.map((x) => x.replace("#", String(n))) as [string, string] | undefined;
   // One line against another: "the 21 hma crosses above the 55 hma", "price line" names on both sides.
   const LINES: Named[] = [...mine, ...NAMED.filter((x) => x.mid === undefined), { re: "(?:ema|exponential\\s+moving\\s+average)", n: 20, text: (n) => `ema(close, ${n})` }, { re: "(?:sma|simple\\s+moving\\s+average)", n: 20, text: (n) => `sma(close, ${n})` }, { re: "vwap", n: 0, text: () => "vwap()" }];

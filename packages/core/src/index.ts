@@ -25,5 +25,5 @@ export * from "./explain";
 export * from "./demo";
 export * from "./csv";
 export * from "./draw";
-export { define, defined, forget, inRules, redefine, setExitAt, setRule, type Head } from "./lang/edit";
+export { define, defined, dropRule, forget, inRules, redefine, setExitAt, setRule, type Head } from "./lang/edit";
 export * from "./lang/catalog";

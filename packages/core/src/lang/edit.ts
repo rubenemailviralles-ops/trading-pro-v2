@@ -47,6 +47,8 @@ export function setRule(script: string, head: Head, cond: string, how: "replace"
   if (norm(was).includes(norm(cond))) return script;
   return join(splice(lines, old, how === "and" ? [`${head} ${loose(was, "and")}`, `  and ${loose(cond, "and")}`] : [`${head} (${was})`, `  or (${cond})`]));
 }
+/** Takes one rule out. */
+export function dropRule(script: string, head: Head): string { const lines = script.split("\n"), s = statements(lines).find((x) => starts(x, head)); return s ? join(splice(lines, s, [])) : script; }
 /** Puts the stop or target at a price line. Sides without an entry need none. */
 export function setExitAt(script: string, what: "stop" | "target", at: { long: string; short: string }): string {
   let lines = script.split("\n"); const { ast } = parse(script);

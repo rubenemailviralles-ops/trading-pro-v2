@@ -114,6 +114,7 @@ npm start
 | Stage | What it does |
 |---|---|
 | **Build** | Turns a description into readable rules, and updates results as you edit. Versions, and export to TradingView and MetaTrader 5. |
+| **Chart** | Over 100 indicators by name, Michael's Bands included, and over 80 drawing tools. **Use in my system** turns any line, zone or indicator into an entry, a filter, a stop or a target. |
 | **Replay** | Plays the backtest on the chart from 0.5 bars a second to as fast as the screen draws. Shows entries, stops as they moved, targets, peak profit and R for every trade. |
 | **Analyze** | Metrics, sessions, calendar, hour and weekday, distribution, months. Every filter updates everything. |
 | **Stress test** | Settings sweep with walk-forward, other markets, Monte Carlo, prop firm challenge rules. |
@@ -320,3 +321,15 @@ npm run e2e          # browser tests; run `npm run build` and `npx playwright in
 - `vwap`, `prev_day_*` and the daily limits reset at 00:00 UTC.
 - MetaTrader brokers can't be connected directly, because MetaTrader has no web API.
 - Paper trades use polled prices, so fast moves between polls are filled from the bar's high and low.
+
+## Strategies told in steps
+
+Descriptions can use liquidity sweeps, breaks of structure (BOS, CHoCH, MSS), fair value gaps, inverse gaps, order blocks and equilibrium, on several timeframes: "4h liquidity sweep, then on 5m wait for a fair value gap and enter". The app says back how it read each step and which definitions it filled in. In the rules, `followed(a, b, 60)` means b within 60 bars after a, and `first_since(a, b)` gives one trade per setup.
+
+## Drawings in the rules
+
+A drawing is written into the rules as plain numbers, such as `trendline1 = line("2026-12-01 10:00", 60000, "2026-12-20 10:00", 62000)`, so it works the same in the backtest, in live trading and in the exports. It counts from its last point on, because before that nobody could have drawn it. It belongs to one market, so tests on other markets leave it out.
+
+## Where indicators come from
+
+`packages/core/src/indicators` holds the basic functions and `packages/core/src/lang/macros.ts` writes the rest in the rule language itself. `packages/core/test/reference.json` holds values from TA-Lib, pandas-ta and SciPy that the tests compare with. Every function is also compared between the app, the MetaTrader export and the cTrader robot. The TradingView export is checked for form only, not run in TradingView. Left out: indicators that need data candles don't have (on-chain, fundamentals, market breadth, volume delta from smaller bars), Technical Ratings, Seasonality, Moon Phases and Rob Booker's scripts.

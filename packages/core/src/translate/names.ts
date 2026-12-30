@@ -32,4 +32,4 @@ export const NAMED: Named[] = [
   p("vortex", 14, (n) => `vortex_up(${n})`, { mid: 1, pair: "vortex_down(#)" }), p("(?:ease\\s+of\\s+movement|eom)", 14, (n) => `eom(${n})`, { mid: 0 }), p("(?:force\\s+index|elder'?s?\\s+force(?:\\s+index)?)", 13, (n) => `efi(${n})`, { mid: 0 }),
 ];
 /** A drawing on the chart that a description can mention by its name. */
-export interface DrawnName { label: string; name: string; def: string; edges?: [string, string] }
+export interface DrawnName { /** Other words for it, understood when only one drawing answers to them. */ also?: string[]; label: string; name: string; def: string; edges?: [string, string] }

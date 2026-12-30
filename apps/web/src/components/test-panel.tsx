@@ -1,5 +1,5 @@
 "use client";
-import { EXIT_LABEL, equityCurve, parse, planScale, sizeTrade, tfToMs, type BarSeries, type Trade } from "@tp/core";
+import { EXIT_LABEL, equityCurve, parse, planScale, sizeTrade, tfToMs, usesDrawings, type BarSeries, type Trade } from "@tp/core";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -19,7 +19,7 @@ export const riskOf = (script: string) => Number(/^[ \t]*risk\s+(\d+(?:\.\d+)?)\
 
 export function TestPanel({ run, onRun, balance, setBalance }: { run: TestRun | null; onRun: (r: TestRun | null) => void; balance: string; setBalance: (v: string) => void }) {
   const w = useWorkspace(), [count, setCount] = useState<number | "custom">(100), [own, setOwn] = useState("2000"), [spread, setSpread] = useState(true), [risk, setRisk] = useState<string | null>(null), [state, setState] = useState<{ text: string; found: number } | null>(null), [error, setError] = useState(""), stop = useRef<AbortController | null>(null);
-  const want = count === "custom" ? Number(own) : count, bal = Number(balance), riskText = risk ?? String(riskOf(w.script)), r = Number(riskText), okWant = Number.isInteger(want) && want >= 1 && want <= MOST, okRisk = r > 0 && r <= 10, okBal = bal >= 1 && bal <= 1e9;
+  const pinned = usesDrawings(parse(w.script).ast), want = count === "custom" ? Number(own) : count, bal = Number(balance), riskText = risk ?? String(riskOf(w.script)), r = Number(riskText), okWant = Number.isInteger(want) && want >= 1 && want <= MOST, okRisk = r > 0 && r <= 10, okBal = bal >= 1 && bal <= 1e9;
   const go = async () => {
     const c = new AbortController(); stop.current = c; setError(""); onRun(null); setState({ text: "Starting", found: 0 });
     try {
@@ -40,7 +40,7 @@ export function TestPanel({ run, onRun, balance, setBalance }: { run: TestRun | 
         <label className="block"><span className="mb-1 block text-sm text-ink2">Starting balance</span><Input inputMode="decimal" value={balance} aria-invalid={!okBal} onChange={(e) => setBalance(e.target.value.replace(/[^\d.]/g, ""))} /></label>
         <label className="block"><span className="mb-1 block text-sm text-ink2">Risk per trade, %</span><Input inputMode="decimal" value={riskText} aria-invalid={!okRisk} onChange={(e) => setRisk(e.target.value.replace(/[^\d.]/g, ""))} /></label>
       </div>
-      {w.market.source !== "csv" && <div className="flex items-start justify-between gap-4"><p className="text-sm text-ink2">If {w.market.symbol} doesn&apos;t have enough trades, use other markets too</p><Switch label="Use other markets too" checked={spread} onCheckedChange={setSpread} /></div>}
+      {w.market.source !== "csv" && !pinned && <div className="flex items-start justify-between gap-4"><p className="text-sm text-ink2">If {w.market.symbol} doesn&apos;t have enough trades, use other markets too</p><Switch label="Use other markets too" checked={spread} onCheckedChange={setSpread} /></div>}
       {state ? <div data-working className="flex items-center justify-between gap-3 rounded-md border bg-panel p-3"><div className="min-w-0" role="status"><p className="num font-medium">{fmtInt(Math.min(state.found, want))} of {fmtInt(want)} trades</p><p className="truncate text-sm text-ink2">{state.text}</p><div className="mt-2 h-1 w-48 max-w-full bg-line2"><i className="block h-full bg-ink2 transition-[width]" style={{ width: `${Math.min(100, (state.found / want) * 100)}%` }} /></div></div><Button onClick={() => stop.current?.abort()}>Stop</Button></div>
         : <Button variant="primary" className="h-12 w-full text-base" disabled={!okWant || !okRisk || !okBal || w.errors.length > 0} onClick={() => void go()}>Test it on {okWant ? fmtInt(want) : "–"} trades</Button>}
       {error && <Notice kind="error">{error}</Notice>}

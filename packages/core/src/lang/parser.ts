@@ -37,8 +37,11 @@ function lexLine(text: string, line: number): Tok[] {
 }
 
 const DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+// Only the first functions are off limits as names. Later ones give way to a name in the script, so that a strategy
+// someone saved before they existed keeps working and means what it did.
+const FIRST = "sma ema wma rma rsi atr highest lowest stdev change roc macd macd_signal macd_hist bb_upper bb_lower stoch_k stoch_d adx plus_di minus_di supertrend supertrend_dir vwap prev_day_high prev_day_low prev_day_close day_open range_high range_low abs min max rising falling within".split(" ");
 const RESERVED = new Set([
-  ...Object.keys(SOURCES), ...Object.keys(FUNCTIONS), ...ZONES, ...SESSIONS,
+  "open", "high", "low", "volume", "hl2", "hlc3", "ohlc4", "hlcc4", ...FIRST, ...ZONES, ...SESSIONS,
   "strategy", "long", "short", "exit", "stop", "target", "trail", "breakeven", "close", "session", "days", "between",
   "max", "risk", "when", "and", "or", "not", "crosses", "above", "below", "on", "at", "after", "r",
 ]);
@@ -148,8 +151,8 @@ class Line {
       const name = t.s;
       if (this.eat("(")) return this.call(name.toLowerCase(), t);
       const lower = name.toLowerCase();
-      if (SOURCES[lower]) return { k: "name", name: lower, at: t };
       if (this.vars.has(name)) return { k: "name", name, at: t };
+      if (SOURCES[lower]) return { k: "name", name: lower, at: t };
       const fn = FUNCTIONS[lower];
       if (fn && fn.args.length === 0) return { k: "call", fn: lower, args: [], at: t };
       if (fn) throw new ParseError(`${lower} needs its settings, for example ${example(lower)}`, t);

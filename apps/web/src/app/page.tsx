@@ -33,7 +33,7 @@ export default function Library() {
   };
   const file = useRef<HTMLInputElement>(null);
   const save = (s: Strategy) => { const { id: _i, createdAt: _c, updatedAt: _u, summary: _s, ...rest } = s; void give(`${s.name.replace(/[^\w-]+/g, "-")}.json`, "application/json", JSON.stringify({ tradingPro: 1, ...rest }, null, 2)); };
-  const load = async (f: File) => { try { const x = JSON.parse(await f.text()) as Partial<Strategy> & { tradingPro?: number }; if (x.tradingPro !== 1 || typeof x.script !== "string") throw new Error("That isn't a strategy exported from Trading Pro"); await create({ name: String(x.name ?? "Imported").slice(0, 80), description: String(x.description ?? ""), script: x.script, source: x.source, symbol: x.symbol, tf: x.tf, costs: x.costs, summary: null }, "import"); } catch (e) { toast.error(e instanceof SyntaxError ? "That file isn't a strategy export" : (e as Error).message); } };
+  const load = async (f: File) => { try { const x = JSON.parse(await f.text()) as Partial<Strategy> & { tradingPro?: number }; if (x.tradingPro !== 1 || typeof x.script !== "string") throw new Error("That isn't a strategy exported from Trading Pro"); await create({ name: String(x.name ?? "Imported").slice(0, 80), description: String(x.description ?? ""), script: x.script, source: x.source, symbol: x.symbol, tf: x.tf, costs: x.costs, drawings: x.drawings, shapes: x.shapes, summary: null }, "import"); } catch (e) { toast.error(e instanceof SyntaxError ? "That file isn't a strategy export" : (e as Error).message); } };
   const starters = (
     <div className="grid gap-px overflow-hidden rounded-md border bg-line sm:grid-cols-2">
       {TEMPLATES.map((t) => (

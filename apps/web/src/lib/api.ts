@@ -1,4 +1,4 @@
-import type { Bar, BarSeries, Sizing, HeadlineList, Costs, DrawnTrade, ExitReason, Side, Timeframe, Trade, Translation } from "@tp/core";
+import type { Bar, BarSeries, Sizing, HeadlineList, Costs, DrawnTrade, Shape, ExitReason, Side, Timeframe, Trade, Translation } from "@tp/core";
 import { saveLink, serverLink } from "./link";
 import { STATIC } from "./links";
 
@@ -30,6 +30,7 @@ export interface Strategy {
   id: string; name: string; description: string; script: string; source: string; symbol: string; tf: Timeframe; costs: Costs;
   summary: { trades: number; totalR: number; winRate: number; profitFactor: number | null; maxDrawdownR: number; from: number; to: number; curve: number[] } | null;
   drawings?: DrawnTrade[];
+  shapes?: Shape[];
   basket?: { symbols: string[]; maxOpen: number } | null;
   tests?: SavedTest[];
   createdAt: number; updatedAt: number;

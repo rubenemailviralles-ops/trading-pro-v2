@@ -3,7 +3,7 @@
  * then moves on to other markets from the same source. Every trade comes from real price history: when there isn't
  * enough of it, the answer is fewer trades, never invented ones.
  */
-import { computeMetrics, defaultCosts, equityCurve, type BarSeries, type Costs, type Timeframe, type Trade } from "@tp/core";
+import { compile, computeMetrics, defaultCosts, equityCurve, usesDrawings, type BarSeries, type Costs, type Timeframe, type Trade } from "@tp/core";
 import { api, type SavedTest } from "./api";
 import { csvStore } from "./idb";
 import { runFull } from "./pool";
@@ -16,7 +16,8 @@ export const MOST = 50_000;
 const DAY = 86_400_000;
 
 export async function runTest(x: TestInput, progress: (text: string, found: number) => void, signal: AbortSignal): Promise<TestRun> {
-  const others = x.spread && x.source !== "csv" ? ((await api.sources()).find((s) => s.id === x.source)?.symbols ?? []).map((s) => s.id).filter((s) => s !== x.symbol) : [];
+  // Lines someone drew on one market mean nothing on another.
+  const rules = compile(x.script), others = x.spread && !(rules.ok && usesDrawings(rules.strategy.ast)) && x.source !== "csv" ? ((await api.sources()).find((s) => s.id === x.source)?.symbols ?? []).map((s) => s.id).filter((s) => s !== x.symbol) : [];
   const all: TestTrade[] = [], perMarket: TestRun["perMarket"] = [], failed: string[] = [], ladder = (Object.keys(PERIOD_LABEL) as Period[]).map(Number).sort((a, b) => a - b).filter((d) => periodAllowed(x.tf, String(d) as Period, x.source));
   let riskPct = 1;
   const test = async (symbol: string, costs: Costs, bars: BarSeries) => { const r = await runFull(x.script, bars, { costs, startEquity: x.balance }, signal); riskPct = r.riskPct; return r.trades.filter((t) => t.reason !== "end").map((t): TestTrade => ({ ...t, symbol, costs })); };

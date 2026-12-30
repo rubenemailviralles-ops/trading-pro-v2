@@ -1,13 +1,14 @@
 /** SQLite through Node's built-in driver, so there is nothing native to install. */
 import { DatabaseSync } from "node:sqlite";
 import type { GuardRow } from "./live/guard";
-import type { DrawnTrade, Position, Sizing, Trade, Timeframe, Costs } from "@tp/core";
+import type { DrawnTrade, Shape, Position, Sizing, Trade, Timeframe, Costs } from "@tp/core";
 
 export interface StrategyRow {
   id: string; name: string; description: string; script: string;
   source: string; symbol: string; tf: Timeframe; costs: Costs;
   /** Example trades the user drew on the chart. */
   drawings?: DrawnTrade[];
+  shapes?: Shape[];
   /** Other markets to trade with the same rules, and how many trades may be open at once. */
   basket?: { symbols: string[]; maxOpen: number } | null;
   /** Tests the person ran and kept, newest first. */

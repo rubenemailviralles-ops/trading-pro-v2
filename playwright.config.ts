@@ -16,7 +16,7 @@ export default defineConfig({
     { command: "npm start", url: "http://localhost:3100/api/engine/status", env, timeout: 60_000 },
   ],
   projects: [
-    { name: "desktop", testMatch: /(app|simple)\.spec/, use: { viewport: { width: 1440, height: 900 } } },
+    { name: "desktop", testMatch: /(app|simple|studio)\.spec/, use: { viewport: { width: 1440, height: 900 } } },
     { name: "devices", testMatch: /devices\.spec/, use: { ...devices["Pixel 7"] } },
   ],
 });

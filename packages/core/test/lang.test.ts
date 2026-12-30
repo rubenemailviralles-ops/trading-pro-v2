@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { compile, parse, seriesFromBars, show, sliceSeries, toPine, translate, FUNCTIONS } from "../src/index";
+import { compile, parse, seriesFromBars, show, sliceSeries, toBotCode, toPine, translate, FUNCTIONS } from "../src/index";
 import { everyCall, market, strat } from "./helpers";
 
 const err = (src: string) => { const r = compile(src); return r.ok ? "" : r.errors.map((e) => `${e.line}|${e.message}`).join("\n"); };
@@ -31,6 +31,11 @@ test("precedence, chaining and round-trip printing", () => {
   expect(p("close - (open - low) * 2 > 0")).toBe("close - (open - low) * 2 > 0");
   expect(p("not (close > open) and close[1] > 3")).toBe("not close > open and close[1] > 3");
   for (const s of ["ema(close, 200) on 4h > close", "range_high(09:30, 10:00, newyork) < close"]) expect(p(p(s))).toBe(p(s));
+});
+test("a name in the script wins over a function added later, in every export", () => {
+  const own = "median = highest(high, 20)[1]\nlevel = ema(close, 9)\ngap = close - level\nlong when close > median and gap > 0\nstop 2 * atr(14)", plain = "x = highest(high, 20)[1]\ny = ema(close, 9)\nz = close - y\nlong when close > x and z > 0\nstop 2 * atr(14)", s = market("15m", 20);
+  expect(err(own)).toBe(""); expect([...strat(own).evaluate(s).long!]).toEqual([...strat(plain).evaluate(s).long!]); expect(toBotCode(strat(own).ast, "15m", 300)).toBe(toBotCode(strat(plain).ast, "15m", 300));
+  expect(err(wrap("ohlc4 = ema(close, 9)\nlong when close > ohlc4"))).toMatch(/built-in word/);
 });
 test("a condition can continue on the next line", () => expect(err("long when close > open\n  and close > ema(20)\nstop 1%")).toBe(""));
 

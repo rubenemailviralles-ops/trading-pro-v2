@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
-import { TIMEFRAMES, compile, translate, type Timeframe } from "@tp/core";
+import { TIMEFRAMES, TOOLS, compile, translate, type Timeframe, type ToolId } from "@tp/core";
 import { translateWithAi } from "./ai";
 import { makeBroker } from "./brokers";
 import { connectionInput, type Connections } from "./connections";
@@ -32,6 +32,7 @@ const strategyBody = z.object({
   basket: basket.default(null),
   tests: z.array(z.object({ id: z.string().max(64), at: z.number(), asked: z.number(), trades: z.number(), source: z.string().max(20), markets: z.array(z.string().max(30)).max(40), tf, riskPct: z.number(), costs, balance: z.number(), end: z.number(), fees: z.number(), winRate: z.number(), profitFactor: z.number().nullable(), totalR: z.number(), avgR: z.number(), stdR: z.number(), tradesPerWeek: z.number(), maxDrawdownPct: z.number(), from: z.number(), to: z.number(), curve: z.array(z.number()).max(120), script: z.string().max(20_000) })).max(20).default([]),
   drawings: z.array(z.object({ id: z.string().max(64), side: z.enum(["long", "short"]), t: z.number(), entry: z.number().positive(), stop: z.number().positive(), target: z.number().positive().nullable(), note: z.string().max(200), source: z.string().max(20), symbol: z.string().max(30), tf: z.string().max(4) })).max(200).default([]),
+  shapes: z.array(z.object({ id: z.string().max(64), tool: z.enum(Object.keys(TOOLS) as [ToolId, ...ToolId[]]), pts: z.array(z.object({ t: z.number(), p: z.number() })).min(1).max(300), label: z.string().max(60), ref: z.string().regex(/^[a-z][a-z0-9]{0,30}$/), color: z.number().int().min(0).max(9).optional(), text: z.string().max(300).optional(), source: z.string().max(20), symbol: z.string().max(30), tf: z.string().max(4) })).max(200).default([]),
   summary: z.object({ trades: z.number(), totalR: z.number(), winRate: z.number(), profitFactor: z.number().nullable(), maxDrawdownR: z.number(), from: z.number(), to: z.number(), curve: z.array(z.number()).max(120) }).nullable().default(null),
 });
 const zone = z.string().max(60).refine((t) => { try { new Intl.DateTimeFormat("en", { timeZone: t }); return true; } catch { return false; } }, "Unknown time zone");

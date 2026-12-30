@@ -1,7 +1,7 @@
 "use client";
 import { useQuery } from "@tanstack/react-query";
 import { FUNCTIONS, NEWS_FROM, computeMetrics, learnFromDrawings, translate, type Translation } from "@tp/core";
-import { PencilRuler, Telescope } from "lucide-react";
+import { ChartCandlestick, PencilRuler, Telescope } from "lucide-react";
 import dynamic from "next/dynamic";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
@@ -18,7 +18,7 @@ import { Button, Input, Loading, Notice, SimulatedNote } from "./ui";
 
 const ScriptEditor = dynamic(() => import("./editor").then((m) => m.ScriptEditor), { ssr: false, loading: () => <Loading>Loading editor</Loading> });
 
-export function Build({ onOpenTrade, onDraw, onFind }: { onOpenTrade: (id: number) => void; onDraw: () => void; onFind: () => void }) {
+export function Build({ onOpenTrade, onDraw, onFind, onChart }: { onOpenTrade: (id: number) => void; onChart: () => void; onDraw: () => void; onFind: () => void }) {
   const w = useWorkspace(), alone = useStandalone(), { data: status } = useQuery({ queryKey: ["status"], queryFn: api.status });
   const [photos, setPhotos] = usePhotos(w.id), canRead = !!status?.ai;
   const [busy, setBusy] = useState(false), [note, setNote] = useState<Translation | null>(null), [before, setBefore] = useState<string | null>(null);
@@ -36,7 +36,7 @@ export function Build({ onOpenTrade, onDraw, onFind }: { onOpenTrade: (id: numbe
       } catch (e) { if (canRead && photos.length) throw e; t = translate(w.description); }
       setBefore(w.script); setNote(t);
       const name = /^\s*strategy\s+"([^"]+)"/m.exec(t.script)?.[1];
-      w.edit({ script: t.script, ...(name && /^(New|Untitled) strategy$/.test(w.name) ? { name } : {}) });
+      w.edit({ script: t.script, ...(name && /^(New|Untitled) strategy$/.test(w.name) ? { name } : {}) }); if (t.tf && t.tf !== w.market.tf && w.market.source !== "csv") { w.setMarket({ tf: t.tf }); toast(`Switched to the ${t.tf} chart, which these steps need`); }
     } catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
   };
   return (
@@ -47,7 +47,7 @@ export function Build({ onOpenTrade, onDraw, onFind }: { onOpenTrade: (id: numbe
           <textarea id="describe" rows={4} value={w.description} onChange={(e) => w.edit({ description: e.target.value })} onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && w.description.trim()) void write(); }}
             placeholder="Buy when the 9 EMA crosses above the 21 EMA and price is above the 200 EMA on 4h. Short the opposite. Stop 1.5 ATR, target 3R, only London and New York, risk 1%."
             className="block w-full resize-y rounded-sm border border-line2 bg-bg px-3 py-2 leading-relaxed placeholder:text-ink3 hover:border-ink3" />
-          <div className="flex flex-wrap items-start gap-2"><Button onClick={onDraw}><PencilRuler className="size-4" />Draw trades{w.drawings.length > 0 && <span className="num text-ink2">{w.drawings.length}</span>}</Button><Button onClick={onFind}><Telescope className="size-4" />Find for me</Button><Photos photos={photos} onChange={setPhotos} /></div>
+          <div className="flex flex-wrap items-start gap-2"><Button onClick={onChart}><ChartCandlestick className="size-4" />Chart{w.shapes.length > 0 && <span className="num text-ink2">{w.shapes.length}</span>}</Button><Button onClick={onDraw}><PencilRuler className="size-4" />Draw trades{w.drawings.length > 0 && <span className="num text-ink2">{w.drawings.length}</span>}</Button><Button onClick={onFind}><Telescope className="size-4" />Find for me</Button><Photos photos={photos} onChange={setPhotos} /></div>
           {photos.length > 0 && !canRead && status && <p className="text-xs text-ink2">{alone ? "Photos are kept here for reference. To have Claude read them, link your server and set ANTHROPIC_API_KEY on it." : "Photos are kept here for reference. Set ANTHROPIC_API_KEY on the server to have Claude read them."} Drawing trades works without it.</p>}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs text-ink3 max-sm:order-2">{status?.ai ? "Read by Claude, then checked by the compiler" : alone ? "Read by the built-in phrase reader" : "Read by the built-in phrase reader. Add ANTHROPIC_API_KEY for free-form descriptions"}</span>
@@ -111,11 +111,12 @@ const SYNTAX: [string, string][] = [
   ["fast = ema(close, 20)", "Name a value once, use it anywhere below"], ["ema(close, 50) on 4h", "Read it from a higher timeframe, closed bars only"], ["high[1]", "The previous bar's value"],
   ["long when a crosses above b", "Entry. Fills at the next bar's open"], ["exit long when close < fast", "Close on a condition"],
   ["stop 2 * atr(14)", "Also: stop 1.5%, or stop at lowest(low, 10)"], ["target 3R", "Also: target 2%, or a price. Leave out to let trades run"], ["trail 2 * atr(14) after 1R", "Stop follows the best price"], ["breakeven at 1R", "Move the stop to entry"], ["take 50% at 1R", "Bank part of the trade there. Up to four lines"], ["add 50% at 1R", "Add to the trade there. The first entry shrinks, so all of it together still risks 1R. Use -0.5R to add on a dip"], ["avoid news 30 minutes", "No entries near Fed decisions, US jobs or inflation, and ECB, Bank of England or Bank of Japan decisions on euro, pound and yen markets"], ["close before news", "Also be out before them"],
+  ["swept = sweep_low(swing_low(3, 3) on 4h)", "Name a step, then let the next one follow it"], ["followed(swept, bos_up(), 60)", "The second step, within 60 bars after the first"], ["first_since(swept, entry)", "One trade per setup"],
   ["session london, newyork", "Only enter in these sessions"], ["between 09:30 and 16:00 newyork", "Or set a clock window"], ["close at session end", "Never hold past it"], ["exit after 20 bars", "Time stop"], ["max 3 trades per day", "Counted from 00:00 UTC"], ["risk 1%", "Share of the account lost at the stop"],
 ];
 function Reference() {
   const [q, setQ] = useState(""), k = q.toLowerCase();
-  const rows: [string, string][] = [...SYNTAX, ...Object.entries(FUNCTIONS).map(([n, d]): [string, string] => [`${n}(${d.args.map((a) => (a === "src" ? "close" : a === "len" ? "20" : a === "num" ? "2" : a === "clock" ? "09:30" : a === "cond" ? "condition" : "newyork")).join(", ")})`, d.doc])];
+  const rows: [string, string][] = [...SYNTAX, ...Object.entries(FUNCTIONS).map(([n, d]): [string, string] => [`${n}(${d.args.map((a) => (a === "src" ? "close" : a === "len" ? "20" : a === "num" ? "2" : a === "clock" ? "09:30" : a === "cond" ? "condition" : a === "time" ? '"2026-01-31 14:30"' : a === "val" ? "60000" : a === "back" ? "0" : "newyork")).join(", ")})`, d.doc])];
   const hit = rows.filter(([a, b]) => `${a} ${b}`.toLowerCase().includes(k));
   return (
     <div className="border-t">
