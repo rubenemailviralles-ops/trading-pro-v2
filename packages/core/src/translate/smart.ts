@@ -134,7 +134,7 @@ export function smart(typed: string, rest: (text: string) => Translation): (Tran
     const names = new Map<string, number>(), name = (n: string) => { const k = (names.get(n) ?? 0) + 1; names.set(n, k); return k > 1 ? `${n}${k}` : n; };
     for (const s of steps) {
       const k0 = s.any[0].kind; s.any.forEach((x) => seen.add(x.kind));
-      if (k0 === "sweep") { start = prev = put("sweep", [...pools].map((p) => `sweep_${up ? "low" : "high"}(${pool(p, !up)}, ${deep})`).join(" or ")); ext = up ? `lowest_since(${start}, lowest(low, ${deep}))` : `highest_since(${start}, highest(high, ${deep}))`; continue; }
+      if (k0 === "sweep") { start = prev = put("sweep", [...pools].map((p) => `sweep_${up ? "low" : "high"}(${pool(p, !up)}, ${deep})`).join(" or ")); ext = put("extreme", up ? `lowest_since(${start}, lowest(low, ${deep}))` : `highest_since(${start}, highest(high, ${deep}))`); continue; }
       const wait = bars(s.any[0].tf), event = (x: { kind: Kind; tf: string | null }) => (x.kind === "bos" ? `bos_${up ? "up" : "down"}(2, 2)${on(x.tf)}` : `inverse_fvg_${up ? "up" : "down"}(0.1)${on(x.tf)}`);
       const zones = s.any.filter((x) => x.kind !== "bos" && x.kind !== "ifvg"), events = s.any.filter((x) => x.kind === "bos" || x.kind === "ifvg"), parts: string[] = [];
       if (events.length) parts.push(events.map(event).join(" or "));

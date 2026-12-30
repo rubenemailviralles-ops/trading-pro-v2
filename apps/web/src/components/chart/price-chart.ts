@@ -120,8 +120,9 @@ export class PriceChart {
   }
   /** Frames one trade with context on both sides. */
   frame(entryIdx: number, exitIdx: number) {
-    const len = exitIdx - entryIdx, pad = Math.max(30, len * 0.6), b = this.overlay.base;
-    this.chart.timeScale().setVisibleLogicalRange({ from: entryIdx - b - pad, to: exitIdx - b + Math.max(14, pad * 0.5) });
+    // Only so many bars fit. A trade that lasted longer is shown from its entry, or the view would end up past the candles.
+    const len = exitIdx - entryIdx, b = this.overlay.base, most = Math.max(60, this.chart.timeScale().width() / 1.2), pad = Math.min(Math.max(30, len * 0.6), most * 0.25), from = entryIdx - b - pad;
+    this.chart.timeScale().setVisibleLogicalRange({ from, to: Math.min(from + most, exitIdx - b + Math.max(14, pad * 0.5)) });
   }
   private marks: IPriceLine[] = [];
   /** Entry, stop and target of one trade on the price axis. */
